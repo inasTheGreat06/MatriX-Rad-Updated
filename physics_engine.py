@@ -63,28 +63,50 @@ E_CHARGE = 1.60217663e-19
 M_E = 9.1093837e-31
 TAU_RELAX = 1.0e-14
 
-# Base 26 NIST XCOM energies (MeV) used for tabulated log-log interpolation
-NIST_BASE_26 = np.array([
+# Standard 26 NIST XCOM / Phy-X Selected Photon Energies (MeV)
+PHYX_ENERGIES = np.array([
     0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1,
     0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0,
     1.25, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 15.0
 ], dtype=float)
 
-# Default 27 Photon Energies (MeV) including 0.662 MeV (Cs-137) for Phy-X/PSD benchmark validation
-PHYX_ENERGIES = np.array([
-    0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1,
-    0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.662, 0.8, 1.0,
-    1.25, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 15.0
-], dtype=float)
+# 3 Representative Photon Energies (MeV) for Validation Comparison
+REPRESENTATIVE_3_ENERGIES = {
+    "0.100 MeV (Lower-energy)": 0.100,
+    "0.662 MeV (Cs-137 gamma-ray)": 0.662,
+    "1.250 MeV (Higher-energy)": 1.250
+}
 
-# Three Representative Benchmark Energies requested for Phy-X/PSD Table 2 validation
-REPRESENTATIVE_BENCHMARK_ENERGIES = [
-    (0.100, "Lower-energy comparison"),
-    (0.662, "Representative Cs-137 gamma-ray energy"),
-    (1.250, "Representative higher-energy comparison")
-]
+# Characteristic X-Rays (MeV) matching Phy-X/PSD Energy Range dialog
+CHARACTERISTIC_XRAYS_MEV = {
+    "Cu Kα (0.00805 MeV)": 0.00805,
+    "Cu Kβ (0.00891 MeV)": 0.00891,
+    "Rb Kα (0.01340 MeV)": 0.01340,
+    "Rb Kβ (0.01496 MeV)": 0.01496,
+    "Mo Kα (0.01748 MeV)": 0.01748,
+    "Mo Kβ (0.01961 MeV)": 0.01961,
+    "Ag Kα (0.02216 MeV)": 0.02216,
+    "Ag Kβ (0.02494 MeV)": 0.02494,
+    "Ba Kα (0.03219 MeV)": 0.03219,
+    "Ba Kβ (0.03638 MeV)": 0.03638,
+    "Tb Kα (0.04448 MeV)": 0.04448,
+    "Tb Kβ (0.05038 MeV)": 0.05038
+}
 
-# Tabulated NIST XCOM Total Mass Attenuation Coefficients (cm2/g) at NIST_BASE_26
+# Radioactive Isotopes (MeV) matching Phy-X/PSD Energy Range dialog
+RADIOACTIVE_ISOTOPES_MEV = {
+    "Am-241 (0.0595 MeV)": [0.0595],
+    "Ba-133 (0.081, 0.303, 0.356 MeV)": [0.0810, 0.3029, 0.3560],
+    "Cd-109 (0.0880 MeV)": [0.0880],
+    "Cs-137 (0.662 MeV)": [0.6620],
+    "Co-60 (1.173, 1.332 MeV)": [1.1732, 1.3325],
+    "Eu-152 (0.122, 0.344, 0.779, 0.964, 1.112, 1.408 MeV)": [0.1218, 0.3443, 0.7789, 0.9641, 1.1121, 1.4080],
+    "Fe-55 (0.0059 MeV)": [0.0059],
+    "Na-22 (0.511, 1.275 MeV)": [0.5110, 1.2745],
+    "I-131 (0.3645 MeV)": [0.3645]
+}
+
+# Tabulated NIST XCOM Total Mass Attenuation Coefficients (cm2/g) at PHYX_ENERGIES
 NIST_XCOM_TOTAL_26 = {
     1:  [0.3766, 0.3695, 0.3570, 0.3458, 0.3355, 0.3260, 0.3091, 0.2944, 0.2651, 0.2429, 0.2112, 0.1893, 0.1729, 0.1599, 0.1405, 0.1263, 0.1129, 0.1027, 0.08769, 0.06921, 0.05806, 0.05049, 0.04498, 0.03746, 0.03254, 0.02539],
     3:  [0.3413, 0.2588, 0.1973, 0.1731, 0.1598, 0.1512, 0.1394, 0.1309, 0.1157, 0.1051, 0.09064, 0.08090, 0.07368, 0.06802, 0.05966, 0.05356, 0.04782, 0.04347, 0.03711, 0.02943, 0.02492, 0.02193, 0.01980, 0.01701, 0.01527, 0.01292],
@@ -249,7 +271,7 @@ def get_element_cross_sections_nist(Z: int, energies_MeV: np.ndarray):
     if Z in NIST_XCOM_TOTAL_26:
         ref_vals = np.array(NIST_XCOM_TOTAL_26[Z], dtype=float)
         mac_total = np.exp(
-            np.interp(np.log(energies_MeV), np.log(NIST_BASE_26), np.log(ref_vals))
+            np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(ref_vals))
         )
     else:
         known_zs = sorted(NIST_XCOM_TOTAL_26.keys())
@@ -262,13 +284,13 @@ def get_element_cross_sections_nist(Z: int, energies_MeV: np.ndarray):
             z_hi = min(k for k in known_zs if k >= Z)
 
         mac_lo = np.exp(
-            np.interp(np.log(energies_MeV), np.log(NIST_BASE_26), np.log(NIST_XCOM_TOTAL_26[z_lo]))
+            np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(NIST_XCOM_TOTAL_26[z_lo]))
         )
         if z_lo == z_hi:
             mac_total = mac_lo
         else:
             mac_hi = np.exp(
-                np.interp(np.log(energies_MeV), np.log(NIST_BASE_26), np.log(NIST_XCOM_TOTAL_26[z_hi]))
+                np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(NIST_XCOM_TOTAL_26[z_hi]))
             )
             w_z = (np.log(Z) - np.log(z_lo)) / (np.log(z_hi) - np.log(z_lo))
             mac_total = np.exp((1.0 - w_z) * np.log(mac_lo) + w_z * np.log(mac_hi))
@@ -320,6 +342,23 @@ def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarr
     return zeq
 
 
+def parse_custom_energies(raw_text: str) -> list:
+    """Parse comma/space/semicolon separated photon energies in MeV (> 0)."""
+    if not raw_text or not raw_text.strip():
+        return []
+    tokens = [t.strip() for t in re.split(r'[,;\s]+', raw_text.strip()) if t.strip()]
+    parsed = []
+    for tok in tokens:
+        try:
+            val = float(tok)
+        except ValueError:
+            raise ValueError(f"Invalid custom photon energy '{tok}'. Please enter numeric values in MeV (e.g., 0.100, 0.662, 1.250).")
+        if val <= 0:
+            raise ValueError(f"Photon energy must be greater than 0 MeV (got {val}).")
+        parsed.append(val)
+    return parsed
+
+
 def calculate_shielding_parameters(
     density_g_cm3: float,
     formulas: list,
@@ -329,6 +368,10 @@ def calculate_shielding_parameters(
 ) -> dict:
     if density_g_cm3 is None or float(density_g_cm3) <= 0:
         raise ValueError(f"Sample density must be > 0 g/cm³ (got {density_g_cm3}).")
+
+    energies_arr = np.sort(np.unique(np.asarray(energies_MeV, dtype=float)))
+    if len(energies_arr) == 0:
+        raise ValueError("Please select or enter at least one photon energy (MeV).")
 
     density = float(density_g_cm3)
     compound_wt_pct, elemental_w = convert_composition_to_elemental_weights(
@@ -340,15 +383,15 @@ def calculate_shielding_parameters(
         el: (w / ELEMENTS_DB[el][1]) / denom_f for el, w in elemental_w.items()
     }
 
-    mac_total_sample = np.zeros_like(energies_MeV, dtype=float)
-    mac_compton_sample = np.zeros_like(energies_MeV, dtype=float)
-    z_eff_num = np.zeros_like(energies_MeV, dtype=float)
-    z_eff_den = np.zeros_like(energies_MeV, dtype=float)
+    mac_total_sample = np.zeros_like(energies_arr, dtype=float)
+    mac_compton_sample = np.zeros_like(energies_arr, dtype=float)
+    z_eff_num = np.zeros_like(energies_arr, dtype=float)
+    z_eff_den = np.zeros_like(energies_arr, dtype=float)
 
     for el, w in elemental_w.items():
         Z, A, _, _ = ELEMENTS_DB[el]
         f = elemental_f[el]
-        mac_i, compt_i = get_element_cross_sections_nist(Z, energies_MeV)
+        mac_i, compt_i = get_element_cross_sections_nist(Z, energies_arr)
 
         mac_total_sample += w * mac_i
         mac_compton_sample += w * compt_i
@@ -370,9 +413,10 @@ def calculate_shielding_parameters(
     ceff = (n_e_vol * (E_CHARGE ** 2) * TAU_RELAX) / M_E
 
     r_ratio = mac_compton_sample / mac_total_sample
-    zeq = compute_zeq_phyx(r_ratio, energies_MeV)
+    zeq = compute_zeq_phyx(r_ratio, energies_arr)
 
     return {
+        "energies_MeV": energies_arr,
         "compound_wt_pct": compound_wt_pct,
         "elemental_w": elemental_w,
         "MAC": mac_total_sample,
@@ -388,44 +432,3 @@ def calculate_shielding_parameters(
         "HVL": hvl,
         "TVL": tvl
     }
-
-
-def get_benchmark_validation_rows(
-    sample_name: str,
-    density_g_cm3: float,
-    formulas: list,
-    percentages: list,
-    input_mode: str = "mol%"
-) -> list:
-    """
-    Compute exact Table 2 validation values (MAC, LAC, HVL, TVL, MFP) at
-    0.100 MeV, 0.662 MeV (Cs-137), and 1.250 MeV for direct Phy-X/PSD comparison.
-    """
-    bench_energies = np.array([e for e, _ in REPRESENTATIVE_BENCHMARK_ENERGIES], dtype=float)
-    res = calculate_shielding_parameters(
-        density_g_cm3=density_g_cm3,
-        formulas=formulas,
-        percentages=percentages,
-        input_mode=input_mode,
-        energies_MeV=bench_energies
-    )
-    param_specs = [
-        ("MAC (cm²/g)", "MAC"),
-        ("LAC (cm⁻¹)",  "LAC"),
-        ("HVL (cm)",    "HVL"),
-        ("TVL (cm)",    "TVL"),
-        ("MFP (cm)",    "MFP")
-    ]
-    rows = []
-    for e_idx, (e_val, purpose) in enumerate(REPRESENTATIVE_BENCHMARK_ENERGIES):
-        for p_label, p_key in param_specs:
-            rows.append({
-                "Sample": sample_name,
-                "Energy (MeV)": f"{e_val:.3f}",
-                "Energy Purpose": purpose,
-                "Parameter": p_label,
-                "Phy-X/PSD": None,
-                "MatriX-Rad": round(float(res[p_key][e_idx]), 6),
-                "Relative Error (%)": None
-            })
-    return rows
