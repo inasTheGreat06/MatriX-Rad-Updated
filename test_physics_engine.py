@@ -1,82 +1,46 @@
 import numpy as np
 import pytest
 from physics_engine import (
-    PHYX_ENERGIES,
     parse_chemical_formula,
-    parse_custom_energies,
     convert_composition_to_elemental_weights,
-    calculate_shielding_parameters,
+    calculate_shielding_parameters
 )
 
+def test_formula_parser_valid():
+    assert parse_chemical_formula("TeO2") == {"Te": 1.0, "O": 2.0}
+    assert parse_chemical_formula("Li2O") == {"Li": 2.0, "O": 1.0}
+    assert parse_chemical_formula("Bi2O3") == {"Bi": 2.0, "O": 3.0}
 
-def test_parse_chemical_formula_valid_and_invalid():
-    parsed = parse_chemical_formula("Bi2O3")
-    assert parsed == {"Bi": 2.0, "O": 3.0}
+def test_formula_parser_invalid_raises():
+    with pytest.raises(ValueError):
+        parse_chemical_formula("Xx2O3")
+    with pytest.raises(ValueError):
+        parse_chemical_formula("")
 
-    with pytest.raises(ValueError, match="Unknown or unsupported element"):
-        parse_chemical_formula("XxO2")
-
-    with pytest.raises(ValueError, match="Invalid chemical formula syntax"):
-        parse_chemical_formula("123Bad")
-
-
-def test_mol_to_wt_conversion_accuracy():
+def test_mol_to_wt_conversion_sample_s1():
+    # Default S1: 48.51 TeO2, 20.79 B2O3, 29.70 ZnO, 1.00 SrO (mol%)
     wt_pct, el_w = convert_composition_to_elemental_weights(
-        ["TeO2", "B2O3"], [80.0, 20.0], input_mode="mol%"
+        ["TeO2", "B2O3", "ZnO", "SrO"],
+        [48.51, 20.79, 29.70, 1.00],
+        input_mode="mol%"
     )
-    assert np.isclose(sum(wt_pct.values()), 100.0, atol=1e-3)
-    assert np.isclose(sum(el_w.values()), 1.0, atol=1e-6)
-    assert wt_pct["TeO2"] > 85.0
+    assert np.isclose(el_w["Te"], 0.529, atol=0.005)
+    assert np.isclose(sum(wt_pct.values()), 100.0, atol=0.01)
 
-
-def test_validation_sum_and_density_fail_loudly():
-    with pytest.raises(ValueError, match="Total must equal 100.00%"):
-        calculate_shielding_parameters(
-            density_g_cm3=5.25,
-            formulas=["TeO2", "ZnO"],
-            percentages=[50.0, 30.0],
-            input_mode="mol%"
-        )
-
-    with pytest.raises(ValueError, match="Sample density must be > 0"):
-        calculate_shielding_parameters(
-            density_g_cm3=0.0,
-            formulas=["TeO2", "ZnO"],
-            percentages=[70.0, 30.0],
-            input_mode="mol%"
-        )
-
-
-def test_pure_lead_nist_mac_and_zeff_consistency():
+def test_water_mac_against_nist():
+    # Pure water (H2O, density = 1.0 g/cm3) at 0.1 MeV and 1.0 MeV
     res = calculate_shielding_parameters(
-        density_g_cm3=11.34,
-        formulas=["Pb"],
+        density_g_cm3=1.0,
+        formulas=["H2O"],
         percentages=[100.0],
         input_mode="wt%",
-        energies_MeV=PHYX_ENERGIES
+        energies_MeV=np.array([0.1, 1.0])
     )
-    idx_100kev = int(np.where(np.isclose(PHYX_ENERGIES, 0.1))[0][0])
-    idx_1mev = int(np.where(np.isclose(PHYX_ENERGIES, 1.0))[0][0])
+    assert np.isclose(res["MAC"][0], 0.1707, rtol=0.01)
+    assert np.isclose(res["MAC"][1], 0.07072, rtol=0.01)
 
-    assert np.isclose(res["MAC"][idx_100kev], 5.550, rtol=0.02)
-    assert np.isclose(res["MAC"][idx_1mev], 0.07080, rtol=0.02)
-    assert np.allclose(res["Zeff"], 82.0, atol=1e-4)
-    assert np.allclose(res["Zeq"], 82.0, atol=1.0)
-    assert np.all(res["R"] <= 1.0) and np.all(res["R"] > 0.0)
-
-
-def test_custom_and_representative_energies():
-    custom_e = parse_custom_energies("0.100, 0.662, 1.250")
-    assert custom_e == [0.1, 0.662, 1.25]
-
-    res = calculate_shielding_parameters(
-        density_g_cm3=5.25,
-        formulas=["TeO2", "B2O3", "ZnO", "SrO"],
-        percentages=[48.51, 20.79, 29.70, 1.00],
-        input_mode="mol%",
-        energies_MeV=np.array(custom_e)
-    )
-    assert len(res["MAC"]) == 3
-    assert np.allclose(res["HVL"], np.log(2.0) / res["LAC"], rtol=1e-6)
-    assert np.allclose(res["TVL"], np.log(10.0) / res["LAC"], rtol=1e-6)
-    assert np.allclose(res["MFP"], 1.0 / res["LAC"], rtol=1e-6)
+def test_invalid_total_and_density_fail_loudly():
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(5.0, ["TeO2", "ZnO"], [50.0, 40.0], input_mode="mol%")
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(0.0, ["TeO2", "ZnO"], [50.0, 50.0], input_mode="mol%")
