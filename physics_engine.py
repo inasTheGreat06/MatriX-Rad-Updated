@@ -343,7 +343,7 @@ def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarr
 
 
 def parse_custom_energies(raw_text: str) -> list:
-    """Parse comma/space/semicolon separated photon energies in MeV (> 0)."""
+    """Parse comma, semicolon, or space separated photon energies in MeV (> 0)."""
     if not raw_text or not raw_text.strip():
         return []
     tokens = [t.strip() for t in re.split(r'[,;\s]+', raw_text.strip()) if t.strip()]
@@ -352,7 +352,9 @@ def parse_custom_energies(raw_text: str) -> list:
         try:
             val = float(tok)
         except ValueError:
-            raise ValueError(f"Invalid custom photon energy '{tok}'. Please enter numeric values in MeV (e.g., 0.100, 0.662, 1.250).")
+            raise ValueError(
+                f"Invalid custom photon energy '{tok}'. Please enter numeric values in MeV (e.g., 0.100, 0.662, 1.250)."
+            )
         if val <= 0:
             raise ValueError(f"Photon energy must be greater than 0 MeV (got {val}).")
         parsed.append(val)
