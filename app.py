@@ -13,8 +13,7 @@ from physics_engine import (
     PHYX_ENERGIES,
     is_valid_chemical_formula,
     calculate_shielding_parameters,
-    convert_composition_to_elemental_weights,
-    get_benchmark_validation_rows
+    convert_composition_to_elemental_weights
 )
 
 # ---------------------------------------------------------
@@ -1503,75 +1502,9 @@ else:
             selected_key = graph_option.split(" ")[0]
             display_graph_with_downloads(selected_key, "single")
 
-       # Table 2: Representative Photon Energy Validation vs. Phy-X/PSD (0.100, 0.662, 1.250 MeV)
+        # Full 12-parameter summary export for validation against Phy-X/PSD
         with st.container(border=True):
-            st.subheader("🔬 Phy-X/PSD Benchmark Validation Table (Table 2 Format)")
-            st.markdown(
-                "Representative validation energies: **`0.100 MeV`** (Lower-energy), "
-                "**`0.662 MeV`** (Cs-137 gamma-ray), and **`1.250 MeV`** (Higher-energy). "
-                "Enter your **Phy-X/PSD** reference values in the editable column below to auto-compute **Relative Error (%)**."
-            )
-
-            val_sample_choice = st.selectbox(
-                "Select Sample for Table 2 Comparison:",
-                options=[s_name for _, s_name, _ in computed_samples_data],
-                index=0,
-                key="table2_sample_selector"
-            )
-
-            chosen_row_df = edited_comp_df[edited_comp_df["Sample"].astype(str) == val_sample_choice].iloc[0]
-            bench_rows = get_benchmark_validation_rows(
-                sample_name=val_sample_choice,
-                density_g_cm3=float(chosen_row_df["Density (g/cm³)"]),
-                formulas=chem_list,
-                percentages=[float(chosen_row_df[f"{chem} (%)"]) for chem in chem_list],
-                input_mode=comp_input_mode
-            )
-            bench_df = pd.DataFrame(bench_rows)
-
-            edited_bench_df = st.data_editor(
-                bench_df,
-                key=f"table2_editor_{val_sample_choice}_{comp_input_mode}",
-                use_container_width=True,
-                hide_index=True,
-                column_config={
-                    "Sample": st.column_config.TextColumn("Sample", disabled=True),
-                    "Energy (MeV)": st.column_config.TextColumn("Energy (MeV)", disabled=True),
-                    "Energy Purpose": st.column_config.TextColumn("Purpose", disabled=True),
-                    "Parameter": st.column_config.TextColumn("Parameter", disabled=True),
-                    "Phy-X/PSD": st.column_config.NumberColumn(
-                        "Phy-X/PSD (Enter Value)",
-                        format="%.6f",
-                        help="Paste the exact value from Phy-X/PSD at the same composition, density, and energy."
-                    ),
-                    "MatriX-Rad": st.column_config.NumberColumn("MatriX-Rad", format="%.6f", disabled=True),
-                    "Relative Error (%)": st.column_config.NumberColumn("Relative Error (%)", format="%.3f", disabled=True)
-                }
-            )
-
-            # Auto-calculate Relative Error (%) = |MatriX-Rad - Phy-X/PSD| / |Phy-X/PSD| * 100
-            phyx_vals = pd.to_numeric(edited_bench_df["Phy-X/PSD"], errors="coerce")
-            mrad_vals = pd.to_numeric(edited_bench_df["MatriX-Rad"], errors="coerce")
-            valid_mask = phyx_vals.notna() & (phyx_vals != 0)
-            edited_bench_df.loc[valid_mask, "Relative Error (%)"] = (
-                (np.abs(mrad_vals[valid_mask] - phyx_vals[valid_mask]) / np.abs(phyx_vals[valid_mask])) * 100.0
-            ).round(3)
-
-            if valid_mask.any():
-                mean_err = float(edited_bench_df.loc[valid_mask, "Relative Error (%)"].mean())
-                st.success(f"Mean Relative Error for {val_sample_choice}: **{mean_err:.3f}%** (Target benchmark: ≤ 1–2%)")
-
-            st.download_button(
-                label=f"📥 Download Table 2 Validation ({val_sample_choice} - 0.100, 0.662, 1.250 MeV) [CSV]",
-                data=edited_bench_df.to_csv(index=False).encode("utf-8"),
-                file_name=f"Table2_Validation_{val_sample_choice}.csv",
-                mime="text/csv",
-                key="dl_table2_validation_csv"
-            )
-
-        # Full 12-parameter summary export across all 27 energies
-        with st.container(border=True):
-            st.subheader("📑 Export Full 12-Parameter Dataset (All 27 Energies Including 0.662 MeV)")
+            st.subheader("📑 Export Full 12-Parameter Dataset (For Phy-X/PSD Validation)")
             full_rows = []
             for idx, s_name, res in computed_samples_data:
                 for e_idx, e_val in enumerate(PHYX_ENERGIES):
