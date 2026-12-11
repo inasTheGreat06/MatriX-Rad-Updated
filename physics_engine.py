@@ -7,6 +7,8 @@ try:
 except ImportError:
     HAS_XRAYLIB = False
 
+# Complete Periodic Table (Z = 1 to 92): Atomic Number Z, Standard Atomic Weight A (g/mol),
+# K-edge energy (MeV), and L1-edge energy (MeV) for accurate NIST XCOM cross-section evaluation.
 ELEMENTS_DB = {
     'H':  (1,  1.008,   0.0000136, 0.0),      'He': (2,  4.0026,  0.0000246, 0.0),
     'Li': (3,  6.94,    0.0000547, 0.0),      'Be': (4,  9.0122,  0.0001115, 0.0),
@@ -61,52 +63,17 @@ Z_TO_ELEM = {v[0]: k for k, v in ELEMENTS_DB.items()}
 N_A = 6.02214076e23
 E_CHARGE = 1.60217663e-19
 M_E = 9.1093837e-31
-TAU_RELAX = 1.0e-14
+TAU_RELAX = 1.0e-14  # Relaxation time (s) for Phy-X Ceff (S/m)
 
-# Standard 26 NIST XCOM / Phy-X Selected Photon Energies (MeV)
+# Standard 26 NIST XCOM / Phy-X Photon Energies (MeV)
 PHYX_ENERGIES = np.array([
     0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1,
     0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0,
     1.25, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 15.0
 ], dtype=float)
 
-# 3 Representative Photon Energies (MeV) for Validation Comparison
-REPRESENTATIVE_3_ENERGIES = {
-    "0.100 MeV (Lower-energy)": 0.100,
-    "0.662 MeV (Cs-137 gamma-ray)": 0.662,
-    "1.250 MeV (Higher-energy)": 1.250
-}
-
-# Characteristic X-Rays (MeV) matching Phy-X/PSD Energy Range dialog
-CHARACTERISTIC_XRAYS_MEV = {
-    "Cu Kα (0.00805 MeV)": 0.00805,
-    "Cu Kβ (0.00891 MeV)": 0.00891,
-    "Rb Kα (0.01340 MeV)": 0.01340,
-    "Rb Kβ (0.01496 MeV)": 0.01496,
-    "Mo Kα (0.01748 MeV)": 0.01748,
-    "Mo Kβ (0.01961 MeV)": 0.01961,
-    "Ag Kα (0.02216 MeV)": 0.02216,
-    "Ag Kβ (0.02494 MeV)": 0.02494,
-    "Ba Kα (0.03219 MeV)": 0.03219,
-    "Ba Kβ (0.03638 MeV)": 0.03638,
-    "Tb Kα (0.04448 MeV)": 0.04448,
-    "Tb Kβ (0.05038 MeV)": 0.05038
-}
-
-# Radioactive Isotopes (MeV) matching Phy-X/PSD Energy Range dialog
-RADIOACTIVE_ISOTOPES_MEV = {
-    "Am-241 (0.0595 MeV)": [0.0595],
-    "Ba-133 (0.081, 0.303, 0.356 MeV)": [0.0810, 0.3029, 0.3560],
-    "Cd-109 (0.0880 MeV)": [0.0880],
-    "Cs-137 (0.662 MeV)": [0.6620],
-    "Co-60 (1.173, 1.332 MeV)": [1.1732, 1.3325],
-    "Eu-152 (0.122, 0.344, 0.779, 0.964, 1.112, 1.408 MeV)": [0.1218, 0.3443, 0.7789, 0.9641, 1.1121, 1.4080],
-    "Fe-55 (0.0059 MeV)": [0.0059],
-    "Na-22 (0.511, 1.275 MeV)": [0.5110, 1.2745],
-    "I-131 (0.3645 MeV)": [0.3645]
-}
-
 # Tabulated NIST XCOM Total Mass Attenuation Coefficients (cm2/g) at PHYX_ENERGIES
+# Hubbell & Seltzer (NIST Standard Reference Database 126)
 NIST_XCOM_TOTAL_26 = {
     1:  [0.3766, 0.3695, 0.3570, 0.3458, 0.3355, 0.3260, 0.3091, 0.2944, 0.2651, 0.2429, 0.2112, 0.1893, 0.1729, 0.1599, 0.1405, 0.1263, 0.1129, 0.1027, 0.08769, 0.06921, 0.05806, 0.05049, 0.04498, 0.03746, 0.03254, 0.02539],
     3:  [0.3413, 0.2588, 0.1973, 0.1731, 0.1598, 0.1512, 0.1394, 0.1309, 0.1157, 0.1051, 0.09064, 0.08090, 0.07368, 0.06802, 0.05966, 0.05356, 0.04782, 0.04347, 0.03711, 0.02943, 0.02492, 0.02193, 0.01980, 0.01701, 0.01527, 0.01292],
@@ -155,6 +122,10 @@ _SUB_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 
 
 def parse_chemical_formula(formula: str) -> dict:
+    """
+    Strictly parse a chemical formula into {element_symbol: stoichiometry}.
+    Raises ValueError if syntax is invalid or contains unsupported elements.
+    """
     if not formula or not isinstance(formula, str):
         raise ValueError("Chemical formula cannot be empty.")
 
@@ -180,6 +151,7 @@ def parse_chemical_formula(formula: str) -> dict:
 
 
 def is_valid_chemical_formula(token: str) -> bool:
+    """Boolean check used by file importer to identify chemical formula headers."""
     try:
         parsed = parse_chemical_formula(token)
         return len(parsed) > 0
@@ -188,6 +160,7 @@ def is_valid_chemical_formula(token: str) -> bool:
 
 
 def get_compound_molar_mass_and_fractions(formula: str):
+    """Return (molar_mass_g_per_mol, elemental_weight_fractions_dict)."""
     parsed = parse_chemical_formula(formula)
     mw = sum(cnt * ELEMENTS_DB[el][1] for el, cnt in parsed.items())
     fracs = {el: (cnt * ELEMENTS_DB[el][1]) / mw for el, cnt in parsed.items()}
@@ -199,6 +172,12 @@ def convert_composition_to_elemental_weights(
     percentages: list,
     input_mode: str = "mol%"
 ):
+    """
+    Convert compound percentages ('mol%' or 'wt%') into:
+      1. compound_wt_pct: dict of {formula: wt%}
+      2. elemental_w: dict of {element: elemental weight fraction w_i}
+    Raises ValueError if total percentage deviates from 100% by more than 0.5%.
+    """
     if len(formulas) != len(percentages):
         raise ValueError("Number of formulas and percentages must match.")
 
@@ -242,6 +221,7 @@ def convert_composition_to_elemental_weights(
 
 
 def _klein_nishina_compton_mac(Z: int, A: float, energies_MeV: np.ndarray) -> np.ndarray:
+    """Incoherent (Compton) mass attenuation coefficient using Klein-Nishina + Waller-Hartree S(q, Z)."""
     r_e = 2.8179403262e-13
     m_e_MeV = 0.51099895
     alpha = energies_MeV / m_e_MeV
@@ -256,6 +236,11 @@ def _klein_nishina_compton_mac(Z: int, A: float, energies_MeV: np.ndarray) -> np
 
 
 def get_element_cross_sections_nist(Z: int, energies_MeV: np.ndarray):
+    """
+    Retrieve total mass attenuation coefficient (MAC_total, cm2/g) and
+    incoherent/Compton MAC (MAC_compton, cm2/g) for element Z (1..92).
+    Uses xraylib if available, otherwise interpolates from tabulated NIST XCOM data.
+    """
     if HAS_XRAYLIB:
         mac_total = np.zeros_like(energies_MeV, dtype=float)
         mac_compton = np.zeros_like(energies_MeV, dtype=float)
@@ -300,6 +285,11 @@ def get_element_cross_sections_nist(Z: int, energies_MeV: np.ndarray):
 
 
 def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarray:
+    """
+    Calculate Equivalent Atomic Number (Zeq) following the Phy-X/PSD logarithmic
+    interpolation method using the Compton-to-total ratio R = MAC_Compton / MAC_Total
+    between bracketing elements Z1 and Z2 (Z2 = Z1 + 1).
+    """
     n_e = len(energies_MeV)
     r_table = np.zeros((92, n_e), dtype=float)
 
@@ -342,25 +332,6 @@ def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarr
     return zeq
 
 
-def parse_custom_energies(raw_text: str) -> list:
-    """Parse comma, semicolon, or space separated photon energies in MeV (> 0)."""
-    if not raw_text or not raw_text.strip():
-        return []
-    tokens = [t.strip() for t in re.split(r'[,;\s]+', raw_text.strip()) if t.strip()]
-    parsed = []
-    for tok in tokens:
-        try:
-            val = float(tok)
-        except ValueError:
-            raise ValueError(
-                f"Invalid custom photon energy '{tok}'. Please enter numeric values in MeV (e.g., 0.100, 0.662, 1.250)."
-            )
-        if val <= 0:
-            raise ValueError(f"Photon energy must be greater than 0 MeV (got {val}).")
-        parsed.append(val)
-    return parsed
-
-
 def calculate_shielding_parameters(
     density_g_cm3: float,
     formulas: list,
@@ -368,12 +339,12 @@ def calculate_shielding_parameters(
     input_mode: str = "mol%",
     energies_MeV: np.ndarray = PHYX_ENERGIES
 ) -> dict:
+    """
+    Compute all 12 radiation shielding parameters matching Phy-X/PSD definitions:
+      MAC, LAC, ECS, ACS, Zeff, Zeq, Ceff (S/m), Neff, R (Compton/Total), MFP, HVL, TVL
+    """
     if density_g_cm3 is None or float(density_g_cm3) <= 0:
         raise ValueError(f"Sample density must be > 0 g/cm³ (got {density_g_cm3}).")
-
-    energies_arr = np.sort(np.unique(np.asarray(energies_MeV, dtype=float)))
-    if len(energies_arr) == 0:
-        raise ValueError("Please select or enter at least one photon energy (MeV).")
 
     density = float(density_g_cm3)
     compound_wt_pct, elemental_w = convert_composition_to_elemental_weights(
@@ -385,15 +356,15 @@ def calculate_shielding_parameters(
         el: (w / ELEMENTS_DB[el][1]) / denom_f for el, w in elemental_w.items()
     }
 
-    mac_total_sample = np.zeros_like(energies_arr, dtype=float)
-    mac_compton_sample = np.zeros_like(energies_arr, dtype=float)
-    z_eff_num = np.zeros_like(energies_arr, dtype=float)
-    z_eff_den = np.zeros_like(energies_arr, dtype=float)
+    mac_total_sample = np.zeros_like(energies_MeV, dtype=float)
+    mac_compton_sample = np.zeros_like(energies_MeV, dtype=float)
+    z_eff_num = np.zeros_like(energies_MeV, dtype=float)
+    z_eff_den = np.zeros_like(energies_MeV, dtype=float)
 
     for el, w in elemental_w.items():
         Z, A, _, _ = ELEMENTS_DB[el]
         f = elemental_f[el]
-        mac_i, compt_i = get_element_cross_sections_nist(Z, energies_arr)
+        mac_i, compt_i = get_element_cross_sections_nist(Z, energies_MeV)
 
         mac_total_sample += w * mac_i
         mac_compton_sample += w * compt_i
@@ -409,16 +380,19 @@ def calculate_shielding_parameters(
     zeff = z_eff_num / z_eff_den
     acs = (mac_total_sample / N_A) / denom_f
     ecs = acs / zeff
-    neff = mac_total_sample / ecs
+    neff = mac_total_sample / ecs  # electrons / g
 
+    # Phy-X/PSD Effective Conductivity Ceff (S/m)
     n_e_vol = neff * density * 1.0e6
     ceff = (n_e_vol * (E_CHARGE ** 2) * TAU_RELAX) / M_E
 
+    # Compton-to-Total Ratio R (dimensionless)
     r_ratio = mac_compton_sample / mac_total_sample
-    zeq = compute_zeq_phyx(r_ratio, energies_arr)
+
+    # Equivalent Atomic Number Zeq via logarithmic interpolation of R
+    zeq = compute_zeq_phyx(r_ratio, energies_MeV)
 
     return {
-        "energies_MeV": energies_arr,
         "compound_wt_pct": compound_wt_pct,
         "elemental_w": elemental_w,
         "MAC": mac_total_sample,
