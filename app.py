@@ -446,11 +446,9 @@ with st.container(border=True):
 
     chem_list = [c.replace("(%)", "").strip() for c in chem_cols]
 
-    # Show active photon energy points summary
     energy_preview = ", ".join(f"{e:g}" for e in ACTIVE_ENERGIES)
     st.info(f"**Active Photon Energies ({len(ACTIVE_ENERGIES)} points, MeV):** {energy_preview}")
 
-    # Show converted wt% table when mol% mode is selected
     if comp_input_mode == "mol%":
         with st.expander("⚖️ View Molar-to-Weight Fraction Conversion (mol% → wt%)", expanded=False):
             wt_rows = []
