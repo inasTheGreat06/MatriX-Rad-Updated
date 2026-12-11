@@ -1,1513 +1,798 @@
 import streamlit as st
-import streamlit.components.v1 as components
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
-import json
-import re
-import io
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+from io import BytesIO
+import base64
+import time
+import streamlit.components.v1 as components
 
 from physics_engine import (
     PHYX_ENERGIES,
+    REPRESENTATIVE_3_ENERGIES,
+    CHARACTERISTIC_XRAYS_MEV,
+    RADIOACTIVE_ISOTOPES_MEV,
     is_valid_chemical_formula,
+    parse_custom_energies,
     calculate_shielding_parameters,
     convert_composition_to_elemental_weights
 )
 
-# ---------------------------------------------------------
-# PAGE CONFIGURATION & FULL DARK SCIENTIFIC WORKSTATION UI
-# ---------------------------------------------------------
-st.set_page_config(page_title="MatriX-Rad | RADIATION SHIELDING ANALYSIS", layout="wide")
+# 1. Page Configuration
+st.set_page_config(
+    page_title="MatriX-Rad | Radiation Shielding Analysis",
+    page_icon="⚛️",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
 
+# 2. Global Matplotlib Font & Style (Linux-safe font stack)
+mpl.rcParams['font.family'] = 'sans-serif'
+mpl.rcParams['font.sans-serif'] = ['DejaVu Sans', 'Liberation Sans', 'Arial', 'sans-serif']
+mpl.rcParams['mathtext.fontset'] = 'stixsans'
+mpl.rcParams['axes.unicode_minus'] = False
+
+# 3. Custom CSS Styling
 st.markdown("""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap');
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+html, body, [class*="css"] { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 
-    html, body, [class*="css"] {
-        font-family: 'Plus Jakarta Sans', sans-serif;
-    }
-    .stApp {
-        background-color: #060B19;
-        background-image:
-            radial-gradient(at 15% 10%, rgba(2, 132, 199, 0.16) 0px, transparent 50%),
-            radial-gradient(at 85% 90%, rgba(56, 189, 248, 0.12) 0px, transparent 50%),
-            linear-gradient(to right, rgba(30, 41, 59, 0.45) 1px, transparent 1px),
-            linear-gradient(to bottom, rgba(30, 41, 59, 0.45) 1px, transparent 1px);
-        background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
-        color: #F8FAFC;
-    }
-    .block-container {
-        padding-top: 1.5rem;
-        padding-bottom: 3rem;
-        max-width: 1440px;
-    }
-
-    /* Hero Banner Premium MatriX-Rad */
-    .hero-header {
-        background: linear-gradient(135deg, #091124 0%, #0F1E3D 50%, #0369A1 100%);
-        padding: 30px 38px;
-        border-radius: 20px;
-        margin-bottom: 20px;
-        box-shadow: 0 20px 45px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-        border: 1px solid rgba(56, 189, 248, 0.45);
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 20px;
-    }
-    .hero-glow-1 {
-        position: absolute;
-        top: -70px;
-        left: 25%;
-        width: 320px;
-        height: 320px;
-        background: radial-gradient(circle, rgba(56, 189, 248, 0.25) 0%, transparent 70%);
-        pointer-events: none;
-    }
-    .brand-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        background: rgba(56, 189, 248, 0.18);
-        border: 1px solid rgba(56, 189, 248, 0.65);
-        color: #38BDF8;
-        padding: 6px 16px;
-        border-radius: 999px;
-        font-size: 14px;
-        font-weight: 800;
-        letter-spacing: 1.8px;
-        margin-bottom: 10px;
-        box-shadow: 0 0 20px rgba(56, 189, 248, 0.35);
-    }
-    .hero-header h1 {
-        margin: 0;
-        color: #FFFFFF;
-        font-size: 32px;
-        font-weight: 800;
-        letter-spacing: 1.4px;
-        text-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-    }
-    .hero-graphics-group {
-        display: flex;
-        align-items: center;
-        gap: 18px;
-        flex-shrink: 0;
-        z-index: 2;
-    }
-    .svg-glow {
-        filter: drop-shadow(0 0 16px rgba(56, 189, 248, 0.55));
-    }
-
-    /* Spectrum Divider */
-    .physics-divider {
-        height: 5px;
-        border-radius: 999px;
-        background: linear-gradient(90deg, #0284C7 0%, #38BDF8 30%, #818CF8 60%, #F43F5E 85%, #FBBF24 100%);
-        margin-bottom: 24px;
-        box-shadow: 0 0 15px rgba(56, 189, 248, 0.45);
-    }
-
-    /* Dark Workstation Sidebar */
-    [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #040812 0%, #0B132B 60%, #111C3A 100%);
-        border-right: 1px solid rgba(56, 189, 248, 0.3);
-    }
-    [data-testid="stSidebar"] * {
-        color: #F1F5F9 !important;
-    }
-    [data-testid="stSidebar"] textarea, [data-testid="stSidebar"] input {
-        background-color: #060B19 !important;
-        border: 1px solid #38BDF8 !important;
-        border-radius: 10px !important;
-        color: #38BDF8 !important;
-        font-family: 'JetBrains Mono', monospace !important;
-        font-size: 13px !important;
-    }
-    [data-testid="stSidebar"] h2 {
-        color: #38BDF8 !important;
-        font-weight: 800 !important;
-        letter-spacing: 0.6px;
-    }
-    .sidebar-brand-box {
-        background: linear-gradient(135deg, rgba(2, 132, 199, 0.28) 0%, rgba(15, 23, 42, 0.9) 100%);
-        border: 1px solid rgba(56, 189, 248, 0.45);
-        border-radius: 16px;
-        padding: 14px 16px;
-        margin-bottom: 18px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
-    }
-    .sidebar-brand-left {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-    }
-    .sidebar-brand-title {
-        font-size: 20px;
-        font-weight: 800;
-        letter-spacing: 1px;
-        color: #FFFFFF !important;
-        margin: 0;
-    }
-
-    /* Dark Glass Panels */
-    [data-testid="stVerticalBlockBorderWrapper"] {
-        background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(11, 18, 33, 0.96) 100%) !important;
-        backdrop-filter: blur(12px);
-        border: 1px solid rgba(56, 189, 248, 0.25) !important;
-        border-top: 3px solid #38BDF8 !important;
-        border-radius: 16px !important;
-        padding: 20px 24px !important;
-        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45) !important;
-        transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-    [data-testid="stVerticalBlockBorderWrapper"]:hover {
-        border-color: rgba(56, 189, 248, 0.55) !important;
-        box-shadow: 0 18px 40px rgba(2, 132, 199, 0.2) !important;
-    }
-
-    h3, label, .stSelectbox label, .stMultiSelect label, .stTextInput label, .stNumberInput label {
-        color: #F8FAFC !important;
-        font-weight: 700 !important;
-    }
-    h3 {
-        font-size: 20px !important;
-        letter-spacing: 0.2px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid rgba(56, 189, 248, 0.22);
-        margin-bottom: 16px !important;
-    }
-
-    [data-baseweb="select"] > div, [data-baseweb="input"] > div {
-        border-radius: 10px !important;
-        border-color: rgba(56, 189, 248, 0.4) !important;
-        background-color: #060B19 !important;
-        color: #F8FAFC !important;
-    }
-    [data-baseweb="select"] span, [data-baseweb="input"] input {
-        color: #F8FAFC !important;
-    }
-    [data-baseweb="tag"] {
-        background-color: rgba(2, 132, 199, 0.3) !important;
-        border: 1px solid #38BDF8 !important;
-        color: #E0F2FE !important;
-        border-radius: 6px !important;
-        font-weight: 700 !important;
-    }
-
-    [data-testid="stFileUploader"] section {
-        background-color: rgba(6, 11, 25, 0.75) !important;
-        border: 1px dashed rgba(56, 189, 248, 0.5) !important;
-        border-radius: 12px !important;
-    }
-    [data-testid="stFileUploader"] small, [data-testid="stFileUploader"] span {
-        color: #CBD5E1 !important;
-    }
-
-    .stDownloadButton > button {
-        width: 100%;
-        background: linear-gradient(90deg, #0284C7 0%, #2563EB 100%);
-        color: #FFFFFF !important;
-        border: 1px solid rgba(125, 211, 252, 0.4);
-        border-radius: 10px;
-        font-weight: 700;
-        letter-spacing: 0.4px;
-        padding: 0.55rem 1.2rem;
-        box-shadow: 0 4px 16px rgba(2, 132, 199, 0.35);
-        transition: all 0.25s ease;
-    }
-    .stDownloadButton > button:hover {
-        background: linear-gradient(90deg, #0EA5E9 0%, #3B82F6 100%);
-        transform: translateY(-1px);
-        box-shadow: 0 6px 22px rgba(56, 189, 248, 0.55);
-    }
-
-    /* Center-Screen Calculation Loading Overlay */
-    .matrix-loader-overlay {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        background: rgba(6, 11, 25, 0.78);
-        backdrop-filter: blur(8px);
-        z-index: 999999;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-    .matrix-loader-card {
-        background: linear-gradient(145deg, #091124 0%, #0F1E3D 100%);
-        border: 1px solid rgba(56, 189, 248, 0.65);
-        border-radius: 22px;
-        padding: 32px 44px;
-        text-align: center;
-        box-shadow: 0 0 45px rgba(56, 189, 248, 0.35), 0 20px 50px rgba(0, 0, 0, 0.7);
-    }
-    .matrix-atom-spinner {
-        position: relative;
-        width: 74px;
-        height: 74px;
-        margin: 0 auto 18px auto;
-    }
-    .matrix-atom-ring {
-        position: absolute;
-        inset: 0;
-        border-radius: 50%;
-        border: 3px solid transparent;
-    }
-    .matrix-atom-ring.r1 {
-        border-top-color: #38BDF8;
-        border-right-color: #38BDF8;
-        animation: matrixSpin 1.1s linear infinite;
-    }
-    .matrix-atom-ring.r2 {
-        inset: 9px;
-        border-bottom-color: #FBBF24;
-        border-left-color: #FBBF24;
-        animation: matrixSpinReverse 0.85s linear infinite;
-    }
-    .matrix-atom-ring.r3 {
-        inset: 18px;
-        border-top-color: #818CF8;
-        animation: matrixSpin 0.65s linear infinite;
-    }
-    .matrix-atom-core {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        width: 14px;
-        height: 14px;
-        transform: translate(-50%, -50%);
-        border-radius: 50%;
-        background: #FBBF24;
-        box-shadow: 0 0 16px #FBBF24, 0 0 28px #38BDF8;
-    }
-    .matrix-loader-title {
-        color: #FFFFFF;
-        font-size: 18px;
-        font-weight: 800;
-        letter-spacing: 1.1px;
-        margin: 0 0 6px 0;
-    }
-    .matrix-loader-sub {
-        color: #7DD3FC;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 13px;
-        margin: 0;
-    }
-    @keyframes matrixSpin {
-        0%   { transform: rotate(0deg); }
-        100% { transform: rotate(360deg); }
-    }
-    @keyframes matrixSpinReverse {
-        0%   { transform: rotate(360deg); }
-        100% { transform: rotate(0deg); }
-    }
-    </style>
-""", unsafe_allow_html=True)
-
-# Hero Banner
-st.markdown("""
-    <div class="hero-header">
-        <div class="hero-glow-1"></div>
-        <div style="z-index: 2;">
-            <div class="brand-pill">☢️ MatriX-Rad</div>
-            <h1>RADIATION SHIELDING ANALYSIS</h1>
-        </div>
-        <div class="hero-graphics-group">
-            <svg class="svg-glow" width="220" height="105" viewBox="0 0 220 105" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M8 52 Q 16 18, 24 52 T 40 52 T 56 52 T 72 52 T 88 52"
-                      stroke="#FBBF24" stroke-width="2.8" stroke-linecap="round" fill="none"/>
-                <polygon points="90,52 81,46 81,58" fill="#FBBF24"/>
-                <rect x="96" y="12" width="28" height="81" rx="6" fill="rgba(56, 189, 248, 0.25)" stroke="#38BDF8" stroke-width="2.2"/>
-                <line x1="96" y1="32" x2="124" y2="32" stroke="#7DD3FC" stroke-width="1" stroke-dasharray="3 2"/>
-                <line x1="96" y1="52" x2="124" y2="52" stroke="#7DD3FC" stroke-width="1" stroke-dasharray="3 2"/>
-                <line x1="96" y1="72" x2="124" y2="72" stroke="#7DD3FC" stroke-width="1" stroke-dasharray="3 2"/>
-                <path d="M130 52 Q 138 40, 146 52 T 162 52 T 178 52 T 194 52"
-                      stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round" fill="none"/>
-                <polygon points="202,52 193,47 193,57" fill="#38BDF8"/>
-            </svg>
-            <svg class="svg-glow" width="110" height="110" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M60 6L104 24V58C104 85.5 85.2 110.2 60 116C34.8 110.2 16 85.5 16 58V24L60 6Z"
-                      stroke="#38BDF8" stroke-width="2.5" fill="rgba(56, 189, 248, 0.12)"/>
-                <ellipse cx="60" cy="60" rx="35" ry="13" transform="rotate(-30 60 60)" stroke="#7DD3FC" stroke-width="1.8"/>
-                <ellipse cx="60" cy="60" rx="35" ry="13" transform="rotate(30 60 60)" stroke="#7DD3FC" stroke-width="1.8"/>
-                <ellipse cx="60" cy="60" rx="35" ry="13" transform="rotate(90 60 60)" stroke="#38BDF8" stroke-width="1.8"/>
-                <circle cx="60" cy="60" r="6.5" fill="#FBBF24"/>
-                <circle cx="32" cy="44" r="3" fill="#38BDF8"/>
-                <circle cx="88" cy="76" r="3" fill="#38BDF8"/>
-                <circle cx="60" cy="25" r="3" fill="#7DD3FC"/>
-            </svg>
-        </div>
-    </div>
-    <div class="physics-divider"></div>
-""", unsafe_allow_html=True)
-
-# ---------------------------------------------------------
-# HELPER: FILE PARSER FOR COMPOSITION & SAMPLE IMPORT (CSV & TXT)
-# ---------------------------------------------------------
-_TOKEN_PATTERN = re.compile(r'\b(?:[A-Z][a-z]?[0-9₀-₉]*)+\b')
-
-def normalize_extracted_dataframe(df_raw):
-    """Clean column names and map valid chemical columns into MatriX-Rad DataFrame."""
-    if df_raw is None or df_raw.empty:
-        return None, None
-    df_raw.columns = [str(c).strip().replace("\n", " ") for c in df_raw.columns]
-    ignore_keywords = ["sampel", "sample", "density", "rho", "jumlah", "total", "no", "id", "x"]
-    detected_chems = []
-    rename_map = {}
-
-    for col in df_raw.columns:
-        col_clean = re.sub(r'\(.*?\)', '', col).replace("%", "").strip()
-        col_lower = col_clean.lower()
-        if col_lower in ["sampel", "sample", "sample id", "name", "code"]:
-            rename_map[col] = "Sample"
-        elif "density" in col_lower or col_lower in ["rho", "ρ"]:
-            rename_map[col] = "Density (g/cm³)"
-        elif col_lower == "x":
-            rename_map[col] = "x"
-        elif not any(k == col_lower for k in ignore_keywords):
-            if is_valid_chemical_formula(col_clean):
-                detected_chems.append(col_clean)
-                rename_map[col] = f"{col_clean} (%)"
-            else:
-                raise ValueError(f"Unrecognized or invalid chemical column header: '{col}'.")
-
-    if not detected_chems:
-        raise ValueError("No valid chemical formula columns were detected in the uploaded file.")
-
-    df_clean = df_raw.rename(columns=rename_map).copy()
-    keep_cols = []
-    if "Sample" in df_clean.columns:
-        keep_cols.append("Sample")
-    if "x" in df_clean.columns:
-        keep_cols.append("x")
-    if "Density (g/cm³)" in df_clean.columns:
-        keep_cols.append("Density (g/cm³)")
-    keep_cols.extend([f"{c} (%)" for c in detected_chems])
-    df_clean = df_clean[keep_cols].dropna(how="all")
-
-    if "Sample" not in df_clean.columns:
-        df_clean["Sample"] = [f"S{i+1}" for i in range(len(df_clean))]
-    if "Density (g/cm³)" not in df_clean.columns:
-        raise ValueError("Missing required 'Density (g/cm³)' column in uploaded table.")
-    if "x" not in df_clean.columns:
-        df_clean["x"] = 0.00
-
-    return ", ".join(detected_chems), df_clean
-
-
-def parse_uploaded_composition_file(uploaded_file):
-    """Extract chemical formulas list and/or full sample DataFrame from CSV or TXT."""
-    fname = uploaded_file.name.lower()
-    raw_bytes = uploaded_file.getvalue()
-    extracted_text = ""
-    df_loaded = None
-
-    if fname.endswith(".csv"):
-        df_loaded = pd.read_csv(io.BytesIO(raw_bytes))
-    elif fname.endswith(".txt"):
-        extracted_text = raw_bytes.decode("utf-8")
-        lines = [ln.strip() for ln in extracted_text.splitlines() if ln.strip()]
-        if len(lines) >= 2 and ("," in lines[0] or "\t" in lines[0] or ";" in lines[0]):
-            sep = "\t" if "\t" in lines[0] else (";" if ";" in lines[0] else ",")
-            df_loaded = pd.read_csv(io.StringIO(extracted_text), sep=sep)
-
-    if df_loaded is not None and not df_loaded.empty:
-        return normalize_extracted_dataframe(df_loaded)
-
-    if extracted_text:
-        tokens = _TOKEN_PATTERN.findall(extracted_text)
-        valid_chems = []
-        for tok in tokens:
-            if is_valid_chemical_formula(tok) and tok not in valid_chems:
-                valid_chems.append(tok)
-        if valid_chems:
-            return ", ".join(valid_chems), None
-
-    raise ValueError(f"Could not parse chemical formulas or sample table from '{uploaded_file.name}'.")
-
-
-def parse_multiple_uploaded_files(uploaded_files):
-    """Combine chemical formulas and sample tables from one or more uploaded CSV/TXT files."""
-    merged_chems = []
-    merged_dfs = []
-
-    for f in uploaded_files:
-        chems_str, parsed_df = parse_uploaded_composition_file(f)
-        if chems_str:
-            for c in [x.strip() for x in chems_str.split(",") if x.strip()]:
-                if c not in merged_chems:
-                    merged_chems.append(c)
-        if parsed_df is not None and not parsed_df.empty:
-            merged_dfs.append(parsed_df)
-
-    combined_chems_str = ", ".join(merged_chems) if merged_chems else None
-    combined_df = None
-    if merged_dfs:
-        combined_df = pd.concat(merged_dfs, ignore_index=True).fillna(0.0)
-
-    return combined_chems_str, combined_df
-
-
-# ---------------------------------------------------------
-# 2. SIDEBAR & INPUT DATA TABLE
-# ---------------------------------------------------------
-st.sidebar.markdown("""
-    <div class="sidebar-brand-box">
-        <div class="sidebar-brand-left">
-            <svg width="38" height="38" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="40" height="40" rx="10" fill="url(#gradSide)"/>
-                <defs>
-                    <linearGradient id="gradSide" x1="0" y1="0" x2="40" y2="40">
-                        <stop offset="0%" stop-color="#0284C7"/>
-                        <stop offset="100%" stop-color="#1E3A8A"/>
-                    </linearGradient>
-                </defs>
-                <circle cx="20" cy="20" r="3.5" fill="#FBBF24"/>
-                <ellipse cx="20" cy="20" rx="14" ry="5.2" transform="rotate(-35 20 20)" stroke="white" stroke-width="1.6"/>
-                <ellipse cx="20" cy="20" rx="14" ry="5.2" transform="rotate(35 20 20)" stroke="white" stroke-width="1.6"/>
-                <ellipse cx="20" cy="20" rx="14" ry="5.2" transform="rotate(90 20 20)" stroke="#7DD3FC" stroke-width="1.6"/>
-            </svg>
-            <p class="sidebar-brand-title">MatriX-Rad</p>
-        </div>
-        <span style="font-size:18px;">☢️</span>
-    </div>
-""", unsafe_allow_html=True)
-
-st.sidebar.header("⚙️ Chemical Formulations")
-
-if "chems_text_value" not in st.session_state:
-    st.session_state.chems_text_value = "TeO2, B2O3, ZnO, SrO"
-if "last_uploaded_sig" not in st.session_state:
-    st.session_state.last_uploaded_sig = None
-
-uploaded_comp_files = st.sidebar.file_uploader(
-    "📂 Import Composition File (CSV, TXT):",
-    type=["csv", "txt"],
-    accept_multiple_files=True,
-    key="sidebar_comp_uploader"
-)
-
-if uploaded_comp_files:
-    file_sig = "|".join(f"{f.name}_{f.size}" for f in uploaded_comp_files)
-    if st.session_state.last_uploaded_sig != file_sig:
-        try:
-            parsed_chems_str, parsed_df = parse_multiple_uploaded_files(uploaded_comp_files)
-            if parsed_chems_str:
-                st.session_state.chems_text_value = parsed_chems_str
-                if parsed_df is not None:
-                    st.session_state.phyx_table_df = parsed_df.reset_index(drop=True)
-                st.session_state.last_uploaded_sig = file_sig
-                st.session_state.last_action_status = "Calculating..."
-                st.rerun()
-        except Exception as exc:
-            st.sidebar.error(f"Import Error: {exc}")
-
-user_chems_input = st.sidebar.text_area(
-    "Chemical Compositions (comma separated):",
-    key="chems_text_value"
-)
-raw_chem_list = [c.strip() for c in user_chems_input.split(",") if c.strip() != ""]
-
-invalid_formulas = [c for c in raw_chem_list if not is_valid_chemical_formula(c)]
-if invalid_formulas:
-    st.error(
-        f"Invalid or unsupported chemical formula(s): {', '.join(invalid_formulas)}. "
-        "Please enter valid chemical formulas (e.g., TeO2, B2O3, Li2O, Bi2O3)."
-    )
-    st.stop()
-
-if not raw_chem_list:
-    st.error("Please enter at least one valid chemical formula in the sidebar.")
-    st.stop()
-
-chem_list = raw_chem_list
-chem_cols = [f"{chem} (%)" for chem in chem_list]
-
-comp_input_mode = st.sidebar.radio(
-    "⚖️ Composition Input Basis:",
-    options=["mol%", "wt%"],
-    index=0,
-    horizontal=True,
-    help="Select 'mol%' if table values are molar percentages (converted to weight fractions using molar masses), or 'wt%' if already weight percentages."
-)
-
-include_x = st.sidebar.checkbox("Include 'x' Column", value=True)
-
-# Fonts guaranteed available on Linux / Streamlit Cloud
-FONT_STYLE_MAP = {
-    "DejaVu Sans (Clean / Modern)": ("sans-serif", "DejaVu Sans", "dejavusans", "'DejaVu Sans', sans-serif"),
-    "DejaVu Serif (Academic Thesis)": ("serif", "DejaVu Serif", "dejavuserif", "'DejaVu Serif', serif"),
-    "DejaVu Sans Mono (Typewriter)": ("monospace", "DejaVu Sans Mono", "dejavusans", "'DejaVu Sans Mono', monospace"),
-    "STIX General (Physics Journal)": ("serif", "STIXGeneral", "stix", "'STIXGeneral', Georgia, serif")
+.stApp {
+    background-color: #060913;
+    background-image: 
+        linear-gradient(rgba(14, 165, 233, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(14, 165, 233, 0.04) 1px, transparent 1px);
+    background-size: 32px 32px;
+    color: #F8FAFC;
 }
 
-selected_font_label = st.sidebar.selectbox(
-    "🔤 Graph Font Style:",
-    options=list(FONT_STYLE_MAP.keys()),
-    index=0
-)
-selected_font_family, selected_graph_font, selected_mathtext_set, selected_css_font = FONT_STYLE_MAP[selected_font_label]
+header[data-testid="stHeader"] {
+    background: transparent !important;
+}
 
-selected_font_size = st.sidebar.slider(
-    "🔠 Graph Font Size (pt):",
-    min_value=8,
-    max_value=24,
-    value=11,
-    step=1
-)
+section[data-testid="stSidebar"] {
+    background: #0B1120 !important;
+    border-right: 1px solid #1E293B !important;
+}
 
-st.sidebar.markdown("---")
-st.sidebar.header("📐 Axis Settings (X & Y)")
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+section[data-testid="stSidebar"] label {
+    color: #E2E8F0 !important;
+}
 
-custom_xlabel = st.sidebar.text_input(
-    "X-Axis Label:",
-    value="Photon Energy (MeV)"
-)
-x_scale_type = st.sidebar.selectbox(
-    "X-Axis Scale:",
-    options=["log", "linear"],
-    index=0
-)
-col_x1, col_x2 = st.sidebar.columns(2)
-with col_x1:
-    x_min_val = st.number_input("X Min:", value=0.01, format="%.5f")
-with col_x2:
-    x_max_val = st.number_input("X Max:", value=20.00, format="%.5f")
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: rgba(15, 23, 42, 0.72) !important;
+    border: 1px solid rgba(56, 189, 248, 0.22) !important;
+    border-radius: 14px !important;
+    padding: 1.25rem !important;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    margin-bottom: 1.25rem;
+}
 
-y_scale_type = st.sidebar.selectbox(
-    "Y-Axis Scale:",
-    options=["log", "linear"],
-    index=0
-)
-y_range_mode = st.sidebar.selectbox(
-    "Y-Axis Range:",
-    options=["Auto", "Custom"],
-    index=0
-)
-if y_range_mode == "Custom":
-    col_y1, col_y2 = st.sidebar.columns(2)
-    with col_y1:
-        y_min_val = st.number_input("Y Min:", value=0.001, format="%.6f")
-    with col_y2:
-        y_max_val = st.number_input("Y Max:", value=100.0, format="%.6f")
-else:
-    y_min_val, y_max_val = None, None
+.hero-header-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.92) 0%, rgba(12, 74, 110, 0.38) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 16px;
+    padding: 1.5rem 2rem;
+    margin-bottom: 1.5rem;
+    display: flex;
+    align-items: center;
+    gap: 1.4rem;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.hero-title {
+    font-size: 2.0rem;
+    font-weight: 800;
+    background: linear-gradient(90deg, #F8FAFC 0%, #38BDF8 65%, #34D399 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    margin: 0;
+    line-height: 1.15;
+}
+.hero-subtitle {
+    color: #94A3B8;
+    font-size: 0.92rem;
+    margin-top: 0.35rem;
+}
 
-with st.container(border=True):
-    st.subheader(f"📋 Glass Sample Compositions ({comp_input_mode}) & Densities")
+div.stButton > button {
+    background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 100%) !important;
+    color: #FFFFFF !important;
+    border: none !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+    padding: 0.5rem 1.25rem !important;
+    transition: all 0.2s ease !important;
+}
+div.stButton > button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px rgba(14, 165, 233, 0.45) !important;
+}
 
-    if "phyx_table_df" not in st.session_state:
-        st.session_state.phyx_table_df = pd.DataFrame([
-            {"Sample": "S1", "x": 0.01, "Density (g/cm³)": 5.25, "TeO2 (%)": 48.51, "B2O3 (%)": 20.79, "ZnO (%)": 29.70, "SrO (%)": 1.00},
-            {"Sample": "S2", "x": 0.02, "Density (g/cm³)": 5.30, "TeO2 (%)": 48.02, "B2O3 (%)": 20.58, "ZnO (%)": 29.40, "SrO (%)": 2.00},
-            {"Sample": "S3", "x": 0.03, "Density (g/cm³)": 5.35, "TeO2 (%)": 47.53, "B2O3 (%)": 20.37, "ZnO (%)": 29.10, "SrO (%)": 3.00},
-            {"Sample": "S4", "x": 0.04, "Density (g/cm³)": 5.40, "TeO2 (%)": 47.04, "B2O3 (%)": 20.16, "ZnO (%)": 28.80, "SrO (%)": 4.00},
-            {"Sample": "S5", "x": 0.05, "Density (g/cm³)": 5.45, "TeO2 (%)": 46.55, "B2O3 (%)": 19.95, "ZnO (%)": 28.50, "SrO (%)": 5.00},
-        ])
+div.stDownloadButton > button {
+    background: #1E293B !important;
+    color: #38BDF8 !important;
+    border: 1px solid rgba(56, 189, 248, 0.4) !important;
+    border-radius: 8px !important;
+    font-weight: 600 !important;
+}
+div.stDownloadButton > button:hover {
+    background: #0F172A !important;
+    border-color: #38BDF8 !important;
+}
 
-    base_df = st.session_state.phyx_table_df.copy()
-    if "Sampel" in base_df.columns and "Sample" not in base_df.columns:
-        base_df = base_df.rename(columns={"Sampel": "Sample"})
-    if "x" not in base_df.columns:
-        base_df["x"] = 0.00
-    for c in chem_cols:
-        if c not in base_df.columns:
-            base_df[c] = 0.00
+[data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    border-radius: 10px;
+}
+</style>
+""", unsafe_allow_html=True)
 
-    ordered_cols = ["Sample"] + (["x"] if include_x else []) + ["Density (g/cm³)"] + chem_cols
-    df_for_editor = base_df[ordered_cols].copy()
+# 4. Header Card with Custom SVG Logo
+SVG_LOGO = """
+<svg width="56" height="56" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="shieldGrad" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4L10 13V30C10 44.5 19.4 57.6 32 61C44.6 57.6 54 44.5 54 30V13L32 4Z"
+        fill="rgba(14, 165, 233, 0.14)" stroke="url(#shieldGrad)" stroke-width="2.5"/>
+  <ellipse cx="32" cy="32" rx="15" ry="6" transform="rotate(30 32 32)" stroke="#38BDF8" stroke-width="1.6"/>
+  <ellipse cx="32" cy="32" rx="15" ry="6" transform="rotate(-30 32 32)" stroke="#34D399" stroke-width="1.6"/>
+  <ellipse cx="32" cy="32" rx="15" ry="6" transform="rotate(90 32 32)" stroke="#818CF8" stroke-width="1.6"/>
+  <circle cx="32" cy="32" r="3.5" fill="#F8FAFC"/>
+</svg>
+"""
 
-    for num_c in (["x"] if include_x else []) + ["Density (g/cm³)"] + chem_cols:
-        df_for_editor[num_c] = pd.to_numeric(df_for_editor[num_c], errors="coerce").fillna(0.0)
+st.markdown(f"""
+<div class="hero-header-card">
+    <div>{SVG_LOGO}</div>
+    <div>
+        <h1 class="hero-title">MatriX-Rad: Radiation Shielding Analysis Workstation</h1>
+        <div class="hero-subtitle">
+            NIST XCOM / Phy-X/PSD Validated Engine (Z = 1–92) &bull; Interactive Composition Converter (mol% / wt%) &bull; Publication-Ready 12-Parameter Graphics
+        </div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
 
-    df_for_editor["Total (%)"] = df_for_editor[chem_cols].sum(axis=1).round(4)
+# 5. Sidebar Controls
+with st.sidebar:
+    st.markdown("### ⚙️ Simulation Configuration")
 
-    col_config = {
-        "Sample": st.column_config.TextColumn("Sample", required=True),
-        "Density (g/cm³)": st.column_config.NumberColumn("Density (g/cm³)", min_value=0.01, max_value=25.0, format="%.3f", default=5.00, required=True),
-        "Total (%)": st.column_config.NumberColumn("Total (%)", format="%.2f", disabled=True)
-    }
-    if include_x:
-        col_config["x"] = st.column_config.NumberColumn("x", format="%.3f", default=0.00)
-    for c in chem_cols:
-        col_config[c] = st.column_config.NumberColumn(c, min_value=0.0, max_value=100.0, format="%.2f", default=0.00)
-
-    edited_comp_df = st.data_editor(
-        df_for_editor,
-        num_rows="dynamic",
-        key=f"comp_editor_phyx_live_{include_x}_{'_'.join(chem_list)}",
-        use_container_width=True,
-        column_config=col_config
+    st.markdown("**1. Composition Input Unit**")
+    comp_input_mode = st.radio(
+        "Select Composition Unit:",
+        options=["mol%", "wt%"],
+        index=0,
+        horizontal=True,
+        help="Choose 'mol%' if your glass/alloy table is in molar percentages (automatically converted to weight fractions via molar masses), or 'wt%' for direct weight percentages."
     )
 
-    for num_c in (["x"] if include_x else []) + ["Density (g/cm³)"] + chem_cols:
-        edited_comp_df[num_c] = pd.to_numeric(edited_comp_df[num_c], errors="coerce").fillna(0.0)
-    edited_comp_df["Sample"] = edited_comp_df["Sample"].fillna("S_new")
+    st.markdown("---")
+    st.markdown("**2. Photon Energy Selection (Phy-X Style)**")
+    energy_preset = st.radio(
+        "Energy Grid Mode:",
+        options=[
+            "Selected Energies (0.015 – 15.0 MeV)",
+            "3 Representative Energies (0.100, 0.662, 1.250 MeV)",
+            "Custom / Phy-X Isotopes & X-Rays Only"
+        ],
+        index=0,
+        help="Choose the standard 26-point energy grid, the 3 representative validation energies, or build a custom energy list like Phy-X/PSD."
+    )
 
-    new_total = edited_comp_df[chem_cols].sum(axis=1).round(4)
-
-    if not edited_comp_df["Total (%)"].equals(new_total) or len(edited_comp_df) != len(st.session_state.phyx_table_df):
-        updated_store = st.session_state.phyx_table_df.reindex(edited_comp_df.index).copy()
-        for col in ordered_cols:
-            updated_store[col] = edited_comp_df[col]
-        if "x" not in updated_store.columns:
-            updated_store["x"] = 0.0
-        st.session_state.phyx_table_df = updated_store.reset_index(drop=True)
-        st.session_state.last_action_status = "Calculating..."
-        st.rerun()
+    selected_rep_3 = []
+    if energy_preset == "3 Representative Energies (0.100, 0.662, 1.250 MeV)":
+        selected_rep_3 = st.multiselect(
+            "Select Representative Energies:",
+            options=list(REPRESENTATIVE_3_ENERGIES.keys()),
+            default=list(REPRESENTATIVE_3_ENERGIES.keys()),
+            help="0.100 MeV (Lower-energy), 0.662 MeV (Cs-137), 1.250 MeV (Higher-energy)."
+        )
     else:
-        for col in ordered_cols:
-            st.session_state.phyx_table_df[col] = edited_comp_df[col]
+        include_rep_3_extra = st.checkbox(
+            "Include 3 Representative Energies (0.100, 0.662 [Cs-137], 1.250 MeV)",
+            value=True,
+            help="Ensures 0.100, 0.662, and 1.250 MeV are always included in your tables and exports."
+        )
+        if include_rep_3_extra:
+            selected_rep_3 = list(REPRESENTATIVE_3_ENERGIES.keys())
 
-    # Strict validation checks (Fail Loudly on invalid totals or densities)
-    invalid_rows = []
-    for idx, row in edited_comp_df.iterrows():
-        s_label = str(row["Sample"])
-        row_sum = float(new_total.iloc[idx])
-        row_dens = float(row["Density (g/cm³)"])
-        if not np.isclose(row_sum, 100.0, atol=0.5):
-            invalid_rows.append(f"{s_label}: total = {row_sum:.2f}% (must be 100.00%)")
-        if row_dens <= 0:
-            invalid_rows.append(f"{s_label}: density = {row_dens} g/cm³ (must be > 0)")
+    with st.expander("☢️ Characteristic X-Rays & Isotopes (Phy-X)", expanded=False):
+        selected_isotopes = st.multiselect(
+            "Radioactive Isotopes:",
+            options=list(RADIOACTIVE_ISOTOPES_MEV.keys()),
+            default=[]
+        )
+        selected_xrays = st.multiselect(
+            "Characteristic X-Rays:",
+            options=list(CHARACTERISTIC_XRAYS_MEV.keys()),
+            default=[]
+        )
 
-    if invalid_rows:
-        st.error("Input Validation Error — please fix the following rows before computing:\n- " + "\n- ".join(invalid_rows))
+    custom_energy_str = st.text_input(
+        "Custom Photon Energies (MeV):",
+        value="",
+        placeholder="e.g. 0.0595, 0.511, 0.662, 1.173, 1.332",
+        help="Enter any custom photon energies in MeV separated by commas or spaces (like Phy-X custom energy input)."
+    )
+
+    st.markdown("---")
+    st.markdown("**3. Parameter View**")
+    selected_view = st.selectbox(
+        "Select Parameter:",
+        options=[
+            "All Graphs (12 Graphs)",
+            "Mass Attenuation Coefficient (MAC)",
+            "Linear Attenuation Coefficient (LAC)",
+            "Effective Conductivity (Ceff)",
+            "Effective Atomic Number (Zeff)",
+            "Equivalent Atomic Number (Zeq)",
+            "Effective Electron Density (Neff)",
+            "Compton-to-Total Ratio (R)",
+            "Atomic Cross Section (ACS)",
+            "Electronic Cross Section (ECS)",
+            "Half Value Layer (HVL)",
+            "Tenth Value Layer (TVL)",
+            "Mean Free Path (MFP)"
+        ],
+        index=0
+    )
+
+    st.markdown("**4. Graph Styling**")
+    plot_theme = st.radio(
+        "Plot Theme:",
+        options=["White (Journal Publication)", "Dark (Dashboard)"],
+        index=0
+    )
+    x_scale_type = st.radio("Energy Axis Scale:", options=["Log", "Linear"], index=0, horizontal=True)
+    y_scale_type = st.radio("Y-Axis Scale:", options=["Auto", "Log", "Linear"], index=0, horizontal=True)
+    show_grid = st.checkbox("Show Grid Lines", value=True)
+    show_markers = st.checkbox("Show Data Markers", value=True)
+    line_width = st.slider("Line Width", min_value=1.0, max_value=3.5, value=1.8, step=0.1)
+    marker_size = st.slider("Marker Size", min_value=2.0, max_value=8.0, value=4.2, step=0.2)
+
+    st.markdown("---")
+    st.markdown("**5. Upload Custom Sample Table (CSV / Excel)**")
+    uploaded_file = st.file_uploader(
+        "Upload File",
+        type=["csv", "xlsx", "xls"],
+        help="Columns: Sample, x, Density (g/cm³), and chemical compound columns (e.g., TeO2 (%), B2O3 (%))."
+    )
+
+    if st.button("🔄 Reset to Default Glass System"):
+        for k in list(st.session_state.keys()):
+            del st.session_state[k]
+        st.rerun()
+
+# Assemble Active Photon Energy Grid
+active_energy_list = []
+if energy_preset == "Selected Energies (0.015 – 15.0 MeV)":
+    active_energy_list.extend(PHYX_ENERGIES.tolist())
+
+for rep_label in selected_rep_3:
+    active_energy_list.append(REPRESENTATIVE_3_ENERGIES[rep_label])
+
+for iso_label in selected_isotopes:
+    active_energy_list.extend(RADIOACTIVE_ISOTOPES_MEV[iso_label])
+
+for xr_label in selected_xrays:
+    active_energy_list.append(CHARACTERISTIC_XRAYS_MEV[xr_label])
+
+try:
+    custom_vals = parse_custom_energies(custom_energy_str)
+    active_energy_list.extend(custom_vals)
+except ValueError as e:
+    st.error(f"❌ Custom Energy Input Error: {e}")
+    st.stop()
+
+if len(active_energy_list) == 0:
+    st.error("❌ No photon energies selected. Please select at least one energy preset, isotope, X-ray, or enter custom photon energies (MeV).")
+    st.stop()
+
+ACTIVE_ENERGIES = np.sort(np.unique(np.round(np.array(active_energy_list, dtype=float), 6)))
+
+# 6. Default Dataset & Uploaded File Handler
+def get_default_df() -> pd.DataFrame:
+    return pd.DataFrame({
+        "Sample": ["S1", "S2", "S3", "S4", "S5"],
+        "x": [0.010, 0.020, 0.030, 0.040, 0.050],
+        "Density (g/cm³)": [5.250, 5.300, 5.350, 5.400, 5.450],
+        "TeO2 (%)": [48.51, 48.02, 47.53, 47.04, 46.55],
+        "B2O3 (%)": [20.79, 20.58, 20.37, 20.16, 19.95],
+        "ZnO (%)":  [29.70, 29.40, 29.10, 28.80, 28.50],
+        "SrO (%)":  [1.00,  2.00,  3.00,  4.00,  5.00]
+    })
+
+if "base_df" not in st.session_state:
+    st.session_state.base_df = get_default_df()
+if "last_uploaded_name" not in st.session_state:
+    st.session_state.last_uploaded_name = None
+
+if uploaded_file is not None and uploaded_file.name != st.session_state.last_uploaded_name:
+    try:
+        if uploaded_file.name.lower().endswith(".csv"):
+            df_in = pd.read_csv(uploaded_file)
+        else:
+            df_in = pd.read_excel(uploaded_file)
+
+        df_in = df_in.dropna(how="all").reset_index(drop=True)
+        if df_in.empty:
+            st.error("❌ Uploaded file contains no valid data rows.")
+            st.stop()
+
+        if "Sample" not in df_in.columns:
+            df_in.insert(0, "Sample", [f"S{i+1}" for i in range(len(df_in))])
+
+        dens_candidates = [c for c in df_in.columns if "dens" in c.lower()]
+        if not dens_candidates:
+            st.error("❌ Uploaded file must include a 'Density (g/cm³)' column.")
+            st.stop()
+        if dens_candidates[0] != "Density (g/cm³)":
+            df_in.rename(columns={dens_candidates[0]: "Density (g/cm³)"}, inplace=True)
+
+        if "Total (%)" in df_in.columns:
+            df_in.drop(columns=["Total (%)"], inplace=True)
+
+        st.session_state.base_df = df_in
+        st.session_state.last_uploaded_name = uploaded_file.name
+        st.rerun()
+    except Exception as exc:
+        st.error(f"❌ Failed to read uploaded file: {exc}")
         st.stop()
 
-    # Display converted Weight Percentages (wt%) transparency table when input is mol%
-    if comp_input_mode == "mol%":
-        with st.expander("🔍 View & Download Converted Weight Percentages (wt%)", expanded=False):
-            wt_rows = []
-            for idx, row in edited_comp_df.iterrows():
-                pcts = [float(row[c]) for c in chem_cols]
-                wt_map, _ = convert_composition_to_elemental_weights(chem_list, pcts, input_mode="mol%")
-                wt_row = {"Sample": row["Sample"], "Density (g/cm³)": row["Density (g/cm³)"]}
-                for chem in chem_list:
-                    wt_row[f"{chem} (wt%)"] = wt_map[chem]
-                wt_rows.append(wt_row)
-            wt_df = pd.DataFrame(wt_rows)
-            st.dataframe(wt_df, use_container_width=True, hide_index=True)
-            st.download_button(
-                label="📄 Download Converted wt% Table (CSV)",
-                data=wt_df.to_csv(index=False).encode("utf-8"),
-                file_name="converted_weight_percentages.csv",
-                mime="text/csv",
-                key="dl_wt_conversion_csv"
-            )
+# 7. Interactive Sample Composition & Density Editor
+with st.container(border=True):
+    st.subheader(f"🧪 Sample Composition & Density Matrix ({comp_input_mode})")
 
-# ---------------------------------------------------------
-# 3. CACHED NIST XCOM / PHY-X CALCULATION WRAPPER
-# ---------------------------------------------------------
-@st.cache_data(show_spinner=False)
-def calculate_phyx_cached(density_val, chem_tuple, conc_tuple, input_mode):
-    return calculate_shielding_parameters(
-        density_g_cm3=float(density_val),
-        formulas=list(chem_tuple),
-        percentages=list(conc_tuple),
-        input_mode=input_mode,
-        energies_MeV=PHYX_ENERGIES
+    col_add1, col_add2, col_spacer = st.columns([2, 1, 3])
+    with col_add1:
+        new_chem_input = st.text_input(
+            "Add Chemical Component (e.g., Bi2O3, PbO, Li2O, MgO, Fe2O3):",
+            placeholder="Enter valid chemical formula..."
+        )
+    with col_add2:
+        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+        if st.button("➕ Add Compound"):
+            clean_token = new_chem_input.strip().replace("(%)", "").strip()
+            if not is_valid_chemical_formula(clean_token):
+                st.error(f"❌ Invalid chemical formula '{clean_token}'. Use standard element symbols (Z = 1–92), e.g., Bi2O3 or Li2O.")
+            else:
+                col_title = f"{clean_token} (%)"
+                if col_title in st.session_state.base_df.columns:
+                    st.warning(f"⚠️ '{col_title}' already exists in the table.")
+                else:
+                    st.session_state.base_df[col_title] = 0.0
+                    st.rerun()
+
+    meta_cols = {"Sample", "x", "Density (g/cm³)", "Total (%)"}
+    chem_cols = [c for c in st.session_state.base_df.columns if c not in meta_cols]
+
+    invalid_headers = []
+    for c in chem_cols:
+        formula_token = c.replace("(%)", "").strip()
+        if not is_valid_chemical_formula(formula_token):
+            invalid_headers.append(c)
+
+    if invalid_headers:
+        st.error(
+            f"❌ Invalid chemical compound column(s) detected: {', '.join(invalid_headers)}. "
+            "Please check formula spelling (elements Z = 1–92 supported)."
+        )
+        st.stop()
+
+    display_df = st.session_state.base_df.copy()
+    for c in ["Density (g/cm³)"] + chem_cols:
+        display_df[c] = pd.to_numeric(display_df[c], errors="coerce").fillna(0.0)
+    display_df["Total (%)"] = display_df[chem_cols].sum(axis=1).round(2)
+
+    col_cfg = {
+        "Sample": st.column_config.TextColumn("Sample", required=True),
+        "Density (g/cm³)": st.column_config.NumberColumn("Density (g/cm³)", min_value=0.001, format="%.3f", required=True),
+        "Total (%)": st.column_config.NumberColumn("Total (%)", format="%.2f", disabled=True)
+    }
+    if "x" in display_df.columns:
+        col_cfg["x"] = st.column_config.NumberColumn("x", format="%.3f")
+    for c in chem_cols:
+        col_cfg[c] = st.column_config.NumberColumn(c, min_value=0.0, max_value=100.0, format="%.2f")
+
+    edited_df = st.data_editor(
+        display_df,
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config=col_cfg,
+        key="composition_data_editor"
     )
 
-# ---------------------------------------------------------
-# 4. RENDERING GRAPHS WITH INTERACTIVE ZOOM + JPEG/CSV/TXT EXPORT
-# ---------------------------------------------------------
-st.markdown("<br>", unsafe_allow_html=True)
+    edited_comp_df = edited_df.drop(columns=["Total (%)"], errors="ignore").copy()
+    edited_comp_df = edited_comp_df.dropna(how="all").reset_index(drop=True)
 
-with st.container(border=True):
-    col_head1, col_head2 = st.columns([1.6, 1.4])
-    with col_head2:
-        graph_scale_preset = st.selectbox(
-            "📈 Graph Scale Option:",
-            options=[
-                "Log-Log Scale",
-                "Normal Scale (Linear)",
-                "Custom (Use Sidebar Axis Settings)"
-            ],
-            index=0
-        )
+    validation_errors = []
+    if edited_comp_df.empty:
+        validation_errors.append("At least one sample row is required.")
+    if len(chem_cols) == 0:
+        validation_errors.append("At least one chemical compound column is required.")
 
-    if graph_scale_preset == "Log-Log Scale":
-        effective_x_scale = "log"
-        effective_y_scale = "log"
-        header_scale_label = "Log-Log Scale"
-    elif graph_scale_preset == "Normal Scale (Linear)":
-        effective_x_scale = "linear"
-        effective_y_scale = "linear"
-        header_scale_label = "Normal Scale"
-    else:
-        effective_x_scale = x_scale_type
-        effective_y_scale = y_scale_type
-        header_scale_label = f"{x_scale_type.capitalize()}-{y_scale_type.capitalize()} Scale"
+    for idx, row in edited_comp_df.iterrows():
+        s_label = str(row.get("Sample", f"Row {idx+1}")).strip() or f"Row {idx+1}"
+        dens_val = pd.to_numeric(row.get("Density (g/cm³)"), errors="coerce")
+        if pd.isna(dens_val) or dens_val <= 0:
+            validation_errors.append(f"Sample '{s_label}': Density must be > 0 g/cm³.")
 
-    with col_head1:
-        st.subheader(f"📊 Output Graphs ({header_scale_label})")
+        row_sum = 0.0
+        for c in chem_cols:
+            val = pd.to_numeric(row.get(c), errors="coerce")
+            if pd.isna(val) or val < 0:
+                validation_errors.append(f"Sample '{s_label}': Negative or invalid value in '{c}'.")
+            else:
+                row_sum += float(val)
 
-    col_param, col_samp = st.columns([1.2, 1.8])
+        if not np.isclose(row_sum, 100.0, atol=0.5):
+            validation_errors.append(
+                f"Sample '{s_label}': Composition sum is {row_sum:.2f}% (must equal 100.00% ± 0.5%)."
+            )
 
-    with col_param:
-        graph_option = st.selectbox(
-            "Select Graph Parameter to Display:",
-            [
-                "All Graphs (12 Graphs)",
-                "MAC (Mass Attenuation Coefficient)",
-                "LAC (Linear Attenuation Coefficient)",
-                "ECS (Electronic Cross Section)",
-                "ACS (Atomic Cross Section)",
-                "Zeff (Effective Atomic Number)",
-                "Zeq (Equivalent Atomic Number)",
-                "Ceff (Effective Conductivity)",
-                "Neff (Effective Electron Density)",
-                "R (Compton / Total Attenuation Ratio)",
-                "MFP (Mean Free Path)",
-                "HVL (Half Value Layer)",
-                "TVL (Tenth Value Layer)"
-            ]
-        )
+    if validation_errors:
+        for err in validation_errors:
+            st.error(f"❌ {err}")
+        st.stop()
 
-    with col_samp:
-        available_samples = [
-            str(row["Sample"]) if pd.notnull(row["Sample"]) else f"S{idx+1}"
-            for idx, row in edited_comp_df.iterrows()
-        ]
-        selected_samples = st.multiselect(
-            "Select Samples to Display on Graph:",
-            options=available_samples,
-            default=available_samples
-        )
+    chem_list = [c.replace("(%)", "").strip() for c in chem_cols]
 
-# Detect exact user action for dynamic loader subtitle
-curr_calc_sig = (user_chems_input, comp_input_mode, edited_comp_df.to_json())
-curr_font_sig = (selected_font_label, selected_font_size)
-curr_axis_sig = (
-    graph_scale_preset, custom_xlabel, effective_x_scale, x_min_val, x_max_val,
-    effective_y_scale, y_range_mode, y_min_val, y_max_val
-)
-curr_view_sig = (graph_option, tuple(selected_samples))
+    # Show active photon energy points summary
+    energy_preview = ", ".join(f"{e:g}" for e in ACTIVE_ENERGIES)
+    st.info(f"**Active Photon Energies ({len(ACTIVE_ENERGIES)} points, MeV):** {energy_preview}")
 
-if "prev_sigs" not in st.session_state:
-    dynamic_loader_text = st.session_state.pop("last_action_status", "Initializing...")
-else:
-    prev_calc, prev_font, prev_axis, prev_view = st.session_state.prev_sigs
-    if st.session_state.get("last_action_status"):
-        dynamic_loader_text = st.session_state.pop("last_action_status")
-    elif curr_calc_sig != prev_calc:
-        dynamic_loader_text = "Calculating..."
-    elif curr_font_sig != prev_font:
-        dynamic_loader_text = "Formatting font..."
-    elif curr_axis_sig != prev_axis:
-        dynamic_loader_text = "Updating axis..."
-    elif curr_view_sig != prev_view:
-        dynamic_loader_text = "Rendering graphs..."
-    else:
-        dynamic_loader_text = "Updating labels..."
+    # Show converted wt% table when mol% mode is selected
+    if comp_input_mode == "mol%":
+        with st.expander("⚖️ View Molar-to-Weight Fraction Conversion (mol% → wt%)", expanded=False):
+            wt_rows = []
+            for idx, row in edited_comp_df.iterrows():
+                s_label = str(row["Sample"])
+                pcts = [float(row[c]) for c in chem_cols]
+                c_wt_pct, _ = convert_composition_to_elemental_weights(chem_list, pcts, input_mode="mol%")
+                wt_row = {"Sample": s_label}
+                for f_str in chem_list:
+                    wt_row[f"{f_str} (wt%)"] = c_wt_pct[f_str]
+                wt_row["Total (wt%)"] = round(sum(c_wt_pct.values()), 2)
+                wt_rows.append(wt_row)
+            wt_conv_df = pd.DataFrame(wt_rows)
+            st.dataframe(wt_conv_df, use_container_width=True, hide_index=True)
 
-st.session_state.prev_sigs = (curr_calc_sig, curr_font_sig, curr_axis_sig, curr_view_sig)
+# 8. Cached Physics Computation
+@st.cache_data(show_spinner=False)
+def run_cached_shielding(
+    density: float,
+    formulas_tuple: tuple,
+    pcts_tuple: tuple,
+    mode: str,
+    energies_tuple: tuple
+):
+    return calculate_shielding_parameters(
+        density_g_cm3=density,
+        formulas=list(formulas_tuple),
+        percentages=list(pcts_tuple),
+        input_mode=mode,
+        energies_MeV=np.array(energies_tuple, dtype=float)
+    )
 
-markers = ['o', 's', '^', 'D', 'v', 'p', '*', 'X']
-svg_marker_types = ['circle', 'square', 'triangle', 'diamond', 'triangle-down', 'pentagon', 'star', 'cross']
-colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f']
-
-graph_configs = {
-    "MAC":  {"title": "MAC",  "ylabel": "MAC (cm²/g)",           "ylim": None},
-    "LAC":  {"title": "LAC",  "ylabel": "LAC (cm⁻¹)",            "ylim": None},
-    "ECS":  {"title": "ECS",  "ylabel": "ECS (cm²/electron)",    "ylim": None},
-    "ACS":  {"title": "ACS",  "ylabel": "ACS (cm²/atom)",        "ylim": None},
-    "Zeff": {"title": "Zeff", "ylabel": "Zeff",                  "ylim": None},
-    "Zeq":  {"title": "Zeq",  "ylabel": "Zeq",                   "ylim": None},
-    "Ceff": {"title": "Ceff", "ylabel": "Ceff (S/m)",            "ylim": None},
-    "Neff": {"title": "Neff", "ylabel": "Neff (electrons/g)",    "ylim": None},
-    "R":    {"title": "R",    "ylabel": "R (Compton / Total)",   "ylim": None},
-    "MFP":  {"title": "MFP",  "ylabel": "MFP (cm)",              "ylim": None},
-    "HVL":  {"title": "HVL",  "ylabel": "HVL (cm)",              "ylim": None},
-    "TVL":  {"title": "TVL",  "ylabel": "TVL (cm)",              "ylim": None}
+# 9. Plotting Engine & Helper
+PARAM_META = {
+    "Mass Attenuation Coefficient (MAC)": {
+        "key": "MAC",
+        "title": "Mass Attenuation Coefficient (MAC)",
+        "ylabel": r"MAC ($\mathrm{cm^2/g}$)",
+        "short": "MAC",
+        "unit": "cm2/g"
+    },
+    "Linear Attenuation Coefficient (LAC)": {
+        "key": "LAC",
+        "title": "Linear Attenuation Coefficient (LAC)",
+        "ylabel": r"LAC ($\mathrm{cm^{-1}}$)",
+        "short": "LAC",
+        "unit": "cm-1"
+    },
+    "Effective Conductivity (Ceff)": {
+        "key": "Ceff",
+        "title": r"Effective Conductivity ($C_{\mathrm{eff}}$)",
+        "ylabel": r"$C_{\mathrm{eff}}$ ($\mathrm{S/m}$)",
+        "short": "Ceff",
+        "unit": "S/m"
+    },
+    "Effective Atomic Number (Zeff)": {
+        "key": "Zeff",
+        "title": r"Effective Atomic Number ($Z_{\mathrm{eff}}$)",
+        "ylabel": r"$Z_{\mathrm{eff}}$",
+        "short": "Zeff",
+        "unit": "dimensionless"
+    },
+    "Equivalent Atomic Number (Zeq)": {
+        "key": "Zeq",
+        "title": r"Equivalent Atomic Number ($Z_{\mathrm{eq}}$)",
+        "ylabel": r"$Z_{\mathrm{eq}}$",
+        "short": "Zeq",
+        "unit": "dimensionless"
+    },
+    "Effective Electron Density (Neff)": {
+        "key": "Neff",
+        "title": r"Effective Electron Density ($N_{\mathrm{eff}}$)",
+        "ylabel": r"$N_{\mathrm{eff}}$ ($\mathrm{electrons/g}$)",
+        "short": "Neff",
+        "unit": "electrons/g"
+    },
+    "Compton-to-Total Ratio (R)": {
+        "key": "R",
+        "title": "Compton-to-Total Attenuation Ratio (R)",
+        "ylabel": r"$R = (\mu/\rho)_{\mathrm{Compt}} / (\mu/\rho)_{\mathrm{Total}}$",
+        "short": "R_ratio",
+        "unit": "dimensionless"
+    },
+    "Atomic Cross Section (ACS)": {
+        "key": "ACS",
+        "title": "Atomic Cross Section (ACS)",
+        "ylabel": r"ACS ($\mathrm{cm^2/atom}$)",
+        "short": "ACS",
+        "unit": "cm2/atom"
+    },
+    "Electronic Cross Section (ECS)": {
+        "key": "ECS",
+        "title": "Electronic Cross Section (ECS)",
+        "ylabel": r"ECS ($\mathrm{cm^2/electron}$)",
+        "short": "ECS",
+        "unit": "cm2/electron"
+    },
+    "Half Value Layer (HVL)": {
+        "key": "HVL",
+        "title": "Half Value Layer (HVL)",
+        "ylabel": "HVL (cm)",
+        "short": "HVL",
+        "unit": "cm"
+    },
+    "Tenth Value Layer (TVL)": {
+        "key": "TVL",
+        "title": "Tenth Value Layer (TVL)",
+        "ylabel": "TVL (cm)",
+        "short": "TVL",
+        "unit": "cm"
+    },
+    "Mean Free Path (MFP)": {
+        "key": "MFP",
+        "title": "Mean Free Path (MFP)",
+        "ylabel": "MFP (cm)",
+        "short": "MFP",
+        "unit": "cm"
+    }
 }
 
-@st.cache_data(show_spinner=False, max_entries=64)
-def build_graph_artifacts_cached(
-    param_key, active_title, active_ylabel, xlabel_str,
-    x_scale, y_scale, xlim_tuple, ylim_tuple,
-    font_family, graph_font, mathtext_set, css_font, font_size,
-    series_tuple
+SERIES_COLORS = [
+    "#0284C7", "#E11D48", "#059669", "#D97706", "#7C3AED",
+    "#0891B2", "#DB2777", "#4F46E5", "#65A30D", "#EA580C"
+]
+SERIES_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "*", "<", ">"]
+
+def build_parameter_figure(
+    param_label: str,
+    samples_results: list,
+    is_dark: bool,
+    x_scale: str,
+    y_scale: str,
+    grid_on: bool,
+    markers_on: bool,
+    lw: float,
+    ms: float,
+    figsize=(6.8, 4.4)
 ):
-    """Cached generator for high-DPI JPEG bytes, CSV/TXT bytes, and interactive SVG payload."""
-    plt.rcParams['font.family'] = font_family
-    plt.rcParams['font.sans-serif'] = [graph_font, 'DejaVu Sans']
-    plt.rcParams['font.serif'] = [graph_font, 'DejaVu Serif']
-    plt.rcParams['font.monospace'] = [graph_font, 'DejaVu Sans Mono']
-    plt.rcParams['mathtext.fontset'] = mathtext_set
+    meta = PARAM_META[param_label]
+    p_key = meta["key"]
 
-    fig, ax = plt.subplots(figsize=(8, 5.5), dpi=150)
+    bg_color = "#0F172A" if is_dark else "#FFFFFF"
+    fg_color = "#F8FAFC" if is_dark else "#111827"
+    grid_color = "#334155" if is_dark else "#D1D5DB"
 
-    export_dict = {xlabel_str: PHYX_ENERGIES}
-    series_payload = []
+    fig, ax = plt.subplots(figsize=figsize, dpi=300)
+    fig.patch.set_facecolor(bg_color)
+    ax.set_facecolor(bg_color)
 
-    for idx, s_name, y_tuple in series_tuple:
-        y_vals = np.array(y_tuple, dtype=float)
-        export_dict[f"{s_name} ({active_ylabel})"] = y_vals
-        line_color = colors[idx % len(colors)]
-
-        series_payload.append({
-            "name": s_name,
-            "x": [float(v) for v in PHYX_ENERGIES],
-            "y": [float(v) for v in y_vals],
-            "color": line_color,
-            "marker": svg_marker_types[idx % len(svg_marker_types)]
-        })
-
+    for idx, s_name, res in samples_results:
+        color = SERIES_COLORS[idx % len(SERIES_COLORS)]
+        marker = SERIES_MARKERS[idx % len(SERIES_MARKERS)] if markers_on else None
         ax.plot(
-            PHYX_ENERGIES, y_vals,
+            res["energies_MeV"],
+            res[p_key],
             label=s_name,
-            color=line_color,
-            marker=markers[idx % len(markers)],
-            markevery=1,
-            markersize=6,
-            markerfacecolor='none',
-            markeredgewidth=1.2,
-            linewidth=1.5
+            color=color,
+            marker=marker,
+            linewidth=lw,
+            markersize=ms,
+            markeredgewidth=0.6
         )
 
-    ax.set_xscale(x_scale)
-    ax.set_yscale(y_scale)
-    ax.set_xlim(xlim_tuple[0], xlim_tuple[1])
-    ax.set_ylim(ylim_tuple[0], ylim_tuple[1])
+    ax.set_title(meta["title"], fontsize=11.5, fontweight="bold", color=fg_color, pad=10)
+    ax.set_xlabel("Photon Energy (MeV)", fontsize=10, fontweight="semibold", color=fg_color)
+    ax.set_ylabel(meta["ylabel"], fontsize=10, fontweight="semibold", color=fg_color)
 
-    font_props = {'family': font_family, 'size': font_size}
-    title_props = {'family': font_family, 'size': font_size + 2}
+    if len(ACTIVE_ENERGIES) > 1 and x_scale == "Log":
+        ax.set_xscale("log")
 
-    ax.set_xlabel(xlabel_str, fontdict=font_props)
-    ax.set_ylabel(active_ylabel, fontdict=font_props)
-    ax.set_title(active_title, fontdict=title_props)
+    if y_scale == "Log":
+        ax.set_yscale("log")
+    elif y_scale == "Auto":
+        if p_key in {"MAC", "LAC", "ACS", "ECS", "Ceff", "Neff"}:
+            ax.set_yscale("log")
 
-    ax.tick_params(axis='both', which='major', labelsize=max(7, font_size - 1))
-    for label in ax.get_xticklabels() + ax.get_yticklabels():
-        label.set_fontfamily(font_family)
+    ax.tick_params(colors=fg_color, labelsize=9, which="both", direction="in")
+    for spine in ax.spines.values():
+        spine.set_color(fg_color)
+        spine.set_linewidth(0.9)
 
-    ax.grid(True, which="both", linestyle="--", linewidth=0.5, alpha=0.6, color="lightgray")
-    if len(series_tuple) > 0:
-        ax.legend(prop={'family': font_family, 'size': max(7, font_size - 1)}, loc='upper right')
+    if grid_on:
+        ax.grid(True, which="major", linestyle="--", linewidth=0.6, color=grid_color, alpha=0.75)
+        ax.grid(True, which="minor", linestyle=":", linewidth=0.4, color=grid_color, alpha=0.45)
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="jpeg", dpi=300, bbox_inches="tight", facecolor="white")
-    jpeg_bytes = buf.getvalue()
-    buf.close()
-    plt.close(fig)
+    leg = ax.legend(
+        frameon=True,
+        facecolor=bg_color,
+        edgecolor=grid_color,
+        fontsize=8.5,
+        loc="best"
+    )
+    for text in leg.get_texts():
+        text.set_color(fg_color)
 
-    export_df = pd.DataFrame(export_dict)
-    csv_bytes = export_df.to_csv(index=False).encode("utf-8")
-    txt_bytes = export_df.to_csv(index=False, sep="\t").encode("utf-8")
+    fig.tight_layout()
+    return fig
 
-    chart_meta = {
-        "title": active_title,
-        "xlabel": xlabel_str,
-        "ylabel": active_ylabel,
-        "xScale": x_scale,
-        "yScale": y_scale,
-        "xlim": [xlim_tuple[0], xlim_tuple[1]],
-        "ylim": [ylim_tuple[0], ylim_tuple[1]],
-        "fontFamily": css_font,
-        "fontSize": int(font_size),
-        "series": series_payload
-    }
+def fig_to_png_bytes(fig) -> bytes:
+    buf = BytesIO()
+    fig.savefig(buf, format="png", dpi=300, bbox_inches="tight", facecolor=fig.get_facecolor())
+    buf.seek(0)
+    return buf.getvalue()
 
-    return jpeg_bytes, csv_bytes, txt_bytes, json.dumps(chart_meta)
+def build_parameter_export_df(p_key: str, samples_results: list) -> pd.DataFrame:
+    out = pd.DataFrame({"Photon Energy (MeV)": ACTIVE_ENERGIES})
+    for _, s_name, res in samples_results:
+        out[s_name] = res[p_key]
+    return out
 
-def render_interactive_zoom_svg(payload_json, css_font, dom_id):
-    """Smooth 60fps client-side SVG chart with drag-box zoom, wheel zoom, dynamic dense ticks, and exact hover values."""
+def render_copy_button(text_payload: str, button_id: str):
+    b64 = base64.b64encode(text_payload.encode("utf-8")).decode("utf-8")
     html_code = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <meta charset="utf-8" />
-    <style>
-      * {{ box-sizing: border-box; user-select: none; }}
-      body {{
-        margin: 0;
-        padding: 0;
-        background: #ffffff;
-        font-family: {css_font};
-        overflow: hidden;
-      }}
-      .wrap {{
-        position: relative;
-        width: 100%;
-        height: 430px;
-        background: #ffffff;
-        border-radius: 10px;
-      }}
-      svg {{
-        width: 100%;
-        height: 100%;
-        display: block;
-        cursor: crosshair;
-      }}
-      .toolbar {{
-        position: absolute;
-        top: 8px;
-        left: 10px;
-        display: flex;
-        gap: 6px;
-        z-index: 10;
-      }}
-      .btn {{
-        background: rgba(15, 23, 42, 0.85);
-        color: #f8fafc;
-        border: 1px solid #38bdf8;
-        border-radius: 6px;
-        padding: 3px 9px;
-        font-size: 11px;
-        font-family: 'Plus Jakarta Sans', sans-serif;
-        font-weight: 700;
-        cursor: pointer;
-        transition: background 0.15s ease;
-      }}
-      .btn:hover {{
-        background: #0284c7;
-      }}
-      .tooltip {{
-        position: absolute;
-        pointer-events: none;
-        background: rgba(9, 17, 36, 0.94);
-        color: #f8fafc;
-        border: 1px solid #38bdf8;
-        border-radius: 8px;
-        padding: 6px 10px;
-        font-size: 12px;
-        line-height: 1.45;
-        display: none;
-        z-index: 20;
-        box-shadow: 0 6px 18px rgba(0,0,0,0.35);
-      }}
-    </style>
-    </head>
-    <body>
-      <div class="wrap" id="wrap_{dom_id}">
-        <div class="toolbar">
-          <button class="btn" id="reset_{dom_id}" title="Reset Zoom (or Double-Click graph)">↺ Reset Zoom</button>
-          <button class="btn" id="zin_{dom_id}" title="Zoom In">＋</button>
-          <button class="btn" id="zout_{dom_id}" title="Zoom Out">－</button>
-        </div>
-        <svg id="svg_{dom_id}" viewBox="0 0 760 430" preserveAspectRatio="none"></svg>
-        <div class="tooltip" id="tip_{dom_id}"></div>
-      </div>
-
-      <script>
-      (function() {{
-        const cfg = {payload_json};
-        const svg = document.getElementById("svg_{dom_id}");
-        const tip = document.getElementById("tip_{dom_id}");
-        const wrap = document.getElementById("wrap_{dom_id}");
-
-        const W = 760, H = 430;
-        const pad = {{ left: 82, right: 26, top: 48, bottom: 58 }};
-        const plotW = W - pad.left - pad.right;
-        const plotH = H - pad.top - pad.bottom;
-
-        const initX = [...cfg.xlim];
-        const initY = [...cfg.ylim];
-        let curX = [...initX];
-        let curY = [...initY];
-        let rafPending = false;
-
-        function scheduleRender() {{
-          if (!rafPending) {{
-            rafPending = true;
-            requestAnimationFrame(() => {{
-              rafPending = false;
-              render();
-            }});
-          }}
-        }}
-
-        function toSpaceX(v) {{
-          return cfg.xScale === "log" ? Math.log10(Math.max(v, 1e-30)) : v;
-        }}
-        function fromSpaceX(s) {{
-          return cfg.xScale === "log" ? Math.pow(10, s) : s;
-        }}
-        function toSpaceY(v) {{
-          return cfg.yScale === "log" ? Math.log10(Math.max(v, 1e-30)) : v;
-        }}
-        function fromSpaceY(s) {{
-          return cfg.yScale === "log" ? Math.pow(10, s) : s;
-        }}
-
-        function mapX(val) {{
-          const s0 = toSpaceX(curX[0]), s1 = toSpaceX(curX[1]);
-          const sv = toSpaceX(val);
-          return pad.left + ((sv - s0) / (s1 - s0)) * plotW;
-        }}
-        function unmapX(px) {{
-          const s0 = toSpaceX(curX[0]), s1 = toSpaceX(curX[1]);
-          const sv = s0 + ((px - pad.left) / plotW) * (s1 - s0);
-          return fromSpaceX(sv);
-        }}
-        function mapY(val) {{
-          const s0 = toSpaceY(curY[0]), s1 = toSpaceY(curY[1]);
-          const sv = toSpaceY(val);
-          return pad.top + plotH - ((sv - s0) / (s1 - s0)) * plotH;
-        }}
-        function unmapY(py) {{
-          const s0 = toSpaceY(curY[0]), s1 = toSpaceY(curY[1]);
-          const sv = s0 + ((pad.top + plotH - py) / plotH) * (s1 - s0);
-          return fromSpaceY(sv);
-        }}
-
-        function formatNum(v) {{
-          if (!isFinite(v)) return "";
-          const abs = Math.abs(v);
-          if (abs === 0) return "0";
-          if (abs >= 1e-3 && abs < 1e4) {{
-            return Number(v.toPrecision(4)).toString();
-          }}
-          return v.toExponential(2);
-        }}
-
-        function generateTicks(minV, maxV, scaleType) {{
-          const ticks = [];
-          const gridLines = [];
-          if (scaleType === "log" && minV > 0 && maxV > minV) {{
-            const l0 = Math.log10(minV);
-            const l1 = Math.log10(maxV);
-            const span = l1 - l0;
-            if (span <= 0.65) {{
-              const step = Math.pow(10, Math.floor(Math.log10((maxV - minV) / 6)));
-              const mag = (maxV - minV) / step;
-              const niceStep = mag > 10 ? step * 2 : (mag < 4 ? step * 0.5 : step);
-              const start = Math.ceil(minV / niceStep) * niceStep;
-              for (let v = start; v <= maxV + niceStep * 1e-6; v += niceStep) {{
-                if (v >= minV && v <= maxV) {{
-                  ticks.push(v);
-                  gridLines.push(v);
-                }}
-              }}
-            }} else {{
-              const dStart = Math.floor(l0);
-              const dEnd = Math.ceil(l1);
-              let subs;
-              if (span <= 1.6) subs = [1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9];
-              else if (span <= 3.0) subs = [1, 2, 3, 5, 7];
-              else subs = [1];
-
-              for (let d = dStart; d <= dEnd; d++) {{
-                const base = Math.pow(10, d);
-                for (let m = 1; m <= 9; m++) {{
-                  const gv = m * base;
-                  if (gv >= minV && gv <= maxV) gridLines.push(gv);
-                }}
-                for (const s of subs) {{
-                  const tv = s * base;
-                  if (tv >= minV * 0.999 && tv <= maxV * 1.001) {{
-                    ticks.push(tv);
-                  }}
-                }}
-              }}
-            }}
-          }} else {{
-            const rawStep = (maxV - minV) / 7;
-            if (rawStep > 0 && isFinite(rawStep)) {{
-              const pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
-              const norm = rawStep / pow10;
-              const mult = norm <= 1 ? 1 : (norm <= 2 ? 2 : (norm <= 5 ? 5 : 10));
-              const step = mult * pow10;
-              const start = Math.ceil(minV / step) * step;
-              for (let v = start; v <= maxV + step * 1e-6; v += step) {{
-                ticks.push(v);
-                gridLines.push(v);
-              }}
-            }}
-          }}
-          return {{ ticks, gridLines }};
-        }}
-
-        function drawMarker(type, cx, cy, color) {{
-          const r = 4.2;
-          if (type === "square") {{
-            return `<rect x="${{cx - r}}" y="${{cy - r}}" width="${{r*2}}" height="${{r*2}}" fill="white" stroke="${{color}}" stroke-width="1.6"/>`;
-          }} else if (type === "triangle") {{
-            return `<polygon points="${{cx}},${{cy - r - 1}} ${{cx - r - 1}},${{cy + r}} ${{cx + r + 1}},${{cy + r}}" fill="white" stroke="${{color}}" stroke-width="1.6"/>`;
-          }} else if (type === "triangle-down") {{
-            return `<polygon points="${{cx}},${{cy + r + 1}} ${{cx - r - 1}},${{cy - r}} ${{cx + r + 1}},${{cy - r}}" fill="white" stroke="${{color}}" stroke-width="1.6"/>`;
-          }} else if (type === "diamond") {{
-            return `<polygon points="${{cx}},${{cy - r - 1}} ${{cx + r + 1}},${{cy}} ${{cx}},${{cy + r + 1}} ${{cx - r - 1}},${{cy}}" fill="white" stroke="${{color}}" stroke-width="1.6"/>`;
-          }} else if (type === "cross") {{
-            return `<path d="M${{cx-r}},${{cy-r}} L${{cx+r}},${{cy+r}} M${{cx+r}},${{cy-r}} L${{cx-r}},${{cy+r}}" stroke="${{color}}" stroke-width="1.8"/>`;
-          }}
-          return `<circle cx="${{cx}}" cy="${{cy}}" r="${{r}}" fill="white" stroke="${{color}}" stroke-width="1.6"/>`;
-        }}
-
-        let dragStart = null;
-        let dragRect = null;
-
-        function render() {{
-          const fSize = cfg.fontSize;
-          const tickSize = Math.max(10, fSize - 1);
-          const xInfo = generateTicks(curX[0], curX[1], cfg.xScale);
-          const yInfo = generateTicks(curY[0], curY[1], cfg.yScale);
-
-          let out = `<defs><clipPath id="clip_{dom_id}"><rect x="${{pad.left}}" y="${{pad.top}}" width="${{plotW}}" height="${{plotH}}"/></clipPath></defs>`;
-          out += `<rect x="0" y="0" width="${{W}}" height="${{H}}" fill="#ffffff"/>`;
-
-          for (const gx of xInfo.gridLines) {{
-            const px = mapX(gx);
-            if (px >= pad.left && px <= pad.left + plotW) {{
-              out += `<line x1="${{px}}" y1="${{pad.top}}" x2="${{px}}" y2="${{pad.top + plotH}}" stroke="#e2e8f0" stroke-width="0.9" stroke-dasharray="3,3"/>`;
-            }}
-          }}
-          for (const gy of yInfo.gridLines) {{
-            const py = mapY(gy);
-            if (py >= pad.top && py <= pad.top + plotH) {{
-              out += `<line x1="${{pad.left}}" y1="${{py}}" x2="${{pad.left + plotW}}" y2="${{py}}" stroke="#e2e8f0" stroke-width="0.9" stroke-dasharray="3,3"/>`;
-            }}
-          }}
-
-          out += `<g clip-path="url(#clip_{dom_id})">`;
-          for (const s of cfg.series) {{
-            let pts = [];
-            for (let i = 0; i < s.x.length; i++) {{
-              const px = mapX(s.x[i]);
-              const py = mapY(s.y[i]);
-              if (isFinite(px) && isFinite(py)) pts.push(`${{px.toFixed(2)}},${{py.toFixed(2)}}`);
-            }}
-            if (pts.length > 1) {{
-              out += `<polyline fill="none" stroke="${{s.color}}" stroke-width="1.8" points="${{pts.join(' ')}}"/>`;
-            }}
-            for (let i = 0; i < s.x.length; i++) {{
-              const px = mapX(s.x[i]);
-              const py = mapY(s.y[i]);
-              if (isFinite(px) && isFinite(py)) {{
-                out += drawMarker(s.marker, px, py, s.color);
-              }}
-            }}
-          }}
-          out += `</g>`;
-
-          out += `<rect x="${{pad.left}}" y="${{pad.top}}" width="${{plotW}}" height="${{plotH}}" fill="none" stroke="#111827" stroke-width="1.3"/>`;
-
-          let lastXLabelPx = -999;
-          for (const tx of xInfo.ticks) {{
-            const px = mapX(tx);
-            if (px >= pad.left - 1 && px <= pad.left + plotW + 1) {{
-              out += `<line x1="${{px}}" y1="${{pad.top + plotH}}" x2="${{px}}" y2="${{pad.top + plotH + 5}}" stroke="#111827" stroke-width="1.2"/>`;
-              if (px - lastXLabelPx >= 42) {{
-                out += `<text x="${{px}}" y="${{pad.top + plotH + 19}}" text-anchor="middle" font-size="${{tickSize}}" fill="#111827">${{formatNum(tx)}}</text>`;
-                lastXLabelPx = px;
-              }}
-            }}
-          }}
-
-          let lastYLabelPy = 9999;
-          for (const ty of yInfo.ticks) {{
-            const py = mapY(ty);
-            if (py >= pad.top - 1 && py <= pad.top + plotH + 1) {{
-              out += `<line x1="${{pad.left - 5}}" y1="${{py}}" x2="${{pad.left}}" y2="${{py}}" stroke="#111827" stroke-width="1.2"/>`;
-              if (lastYLabelPy - py >= 18) {{
-                out += `<text x="${{pad.left - 8}}" y="${{py + 4}}" text-anchor="end" font-size="${{tickSize}}" fill="#111827">${{formatNum(ty)}}</text>`;
-                lastYLabelPy = py;
-              }}
-            }}
-          }}
-
-          out += `<text x="${{pad.left + plotW / 2}}" y="28" text-anchor="middle" font-size="${{fSize + 3}}" font-weight="700" fill="#111827">${{cfg.title}}</text>`;
-          out += `<text x="${{pad.left + plotW / 2}}" y="${{H - 12}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827">${{cfg.xlabel}}</text>`;
-          out += `<text x="20" y="${{pad.top + plotH / 2}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827" transform="rotate(-90, 20, ${{pad.top + plotH / 2}})">${{cfg.ylabel}}</text>`;
-
-          if (cfg.series.length > 0) {{
-            const legW = 86;
-            const legH = cfg.series.length * 19 + 10;
-            const legX = pad.left + plotW - legW - 10;
-            const legY = pad.top + 10;
-            out += `<rect x="${{legX}}" y="${{legY}}" width="${{legW}}" height="${{legH}}" rx="5" fill="rgba(255,255,255,0.9)" stroke="#cbd5e1" stroke-width="1"/>`;
-            cfg.series.forEach((s, idx) => {{
-              const itemY = legY + 15 + idx * 19;
-              out += `<line x1="${{legX + 8}}" y1="${{itemY - 4}}" x2="${{legX + 26}}" y2="${{itemY - 4}}" stroke="${{s.color}}" stroke-width="1.8"/>`;
-              out += drawMarker(s.marker, legX + 17, itemY - 4, s.color);
-              out += `<text x="${{legX + 32}}" y="${{itemY}}" font-size="${{Math.max(10, fSize - 1)}}" fill="#111827">${{s.name}}</text>`;
-            }});
-          }}
-
-          if (dragRect) {{
-            out += `<rect x="${{dragRect.x}}" y="${{dragRect.y}}" width="${{dragRect.w}}" height="${{dragRect.h}}" fill="rgba(2, 132, 199, 0.16)" stroke="#0284c7" stroke-width="1.5" stroke-dasharray="4,2"/>`;
-          }}
-
-          svg.innerHTML = out;
-        }}
-
-        function getSvgCoords(evt) {{
-          const rect = svg.getBoundingClientRect();
-          const scaleX = W / rect.width;
-          const scaleY = H / rect.height;
-          return {{
-            x: (evt.clientX - rect.left) * scaleX,
-            y: (evt.clientY - rect.top) * scaleY,
-            clientX: evt.clientX - rect.left,
-            clientY: evt.clientY - rect.top
-          }};
-        }}
-
-        svg.addEventListener("mousedown", (e) => {{
-          const pt = getSvgCoords(e);
-          if (pt.x >= pad.left && pt.x <= pad.left + plotW && pt.y >= pad.top && pt.y <= pad.top + plotH) {{
-            dragStart = pt;
-            dragRect = {{ x: pt.x, y: pt.y, w: 0, h: 0 }};
-          }}
+    <button id="{button_id}" onclick="
+        const raw = atob('{b64}');
+        navigator.clipboard.writeText(raw).then(() => {{
+            const btn = document.getElementById('{button_id}');
+            btn.innerText = '✅ Copied!';
+            setTimeout(() => btn.innerText = '📋 Copy Table', 1800);
         }});
-
-        window.addEventListener("mousemove", (e) => {{
-          const pt = getSvgCoords(e);
-          if (dragStart) {{
-            const cx = Math.max(pad.left, Math.min(pad.left + plotW, pt.x));
-            const cy = Math.max(pad.top, Math.min(pad.top + plotH, pt.y));
-            dragRect = {{
-              x: Math.min(dragStart.x, cx),
-              y: Math.min(dragStart.y, cy),
-              w: Math.abs(cx - dragStart.x),
-              h: Math.abs(cy - dragStart.y)
-            }};
-            scheduleRender();
-            return;
-          }}
-
-          if (pt.x >= pad.left && pt.x <= pad.left + plotW && pt.y >= pad.top && pt.y <= pad.top + plotH) {{
-            let bestDist = 18;
-            let bestInfo = null;
-            for (const s of cfg.series) {{
-              for (let i = 0; i < s.x.length; i++) {{
-                const px = mapX(s.x[i]);
-                const py = mapY(s.y[i]);
-                const d = Math.hypot(px - pt.x, py - pt.y);
-                if (d < bestDist) {{
-                  bestDist = d;
-                  bestInfo = {{ name: s.name, x: s.x[i], y: s.y[i], color: s.color }};
-                }}
-              }}
-            }}
-            if (bestInfo) {{
-              tip.style.display = "block";
-              tip.style.left = Math.min(wrap.clientWidth - 190, pt.clientX + 12) + "px";
-              tip.style.top = Math.max(10, pt.clientY - 52) + "px";
-              tip.innerHTML = `<b style="color:#38bdf8;">${{bestInfo.name}}</b><br>${{cfg.xlabel}}: <b>${{bestInfo.x}}</b><br>${{cfg.ylabel}}: <b>${{bestInfo.y.toPrecision(6)}}</b>`;
-            }} else {{
-              tip.style.display = "none";
-            }}
-          }} else {{
-            tip.style.display = "none";
-          }}
-        }});
-
-        window.addEventListener("mouseup", () => {{
-          if (dragStart && dragRect && dragRect.w > 10 && dragRect.h > 10) {{
-            const nx0 = unmapX(dragRect.x);
-            const nx1 = unmapX(dragRect.x + dragRect.w);
-            const ny0 = unmapY(dragRect.y + dragRect.h);
-            const ny1 = unmapY(dragRect.y);
-            if (nx1 > nx0 && ny1 > ny0) {{
-              curX = [nx0, nx1];
-              curY = [ny0, ny1];
-            }}
-          }}
-          dragStart = null;
-          dragRect = null;
-          scheduleRender();
-        }});
-
-        svg.addEventListener("dblclick", () => {{
-          curX = [...initX];
-          curY = [...initY];
-          scheduleRender();
-        }});
-
-        svg.addEventListener("wheel", (e) => {{
-          e.preventDefault();
-          const pt = getSvgCoords(e);
-          if (pt.x < pad.left || pt.x > pad.left + plotW || pt.y < pad.top || pt.y > pad.top + plotH) return;
-          const factor = e.deltaY < 0 ? 0.78 : 1.28;
-          const sx0 = toSpaceX(curX[0]), sx1 = toSpaceX(curX[1]);
-          const sy0 = toSpaceY(curY[0]), sy1 = toSpaceY(curY[1]);
-          const sxc = sx0 + ((pt.x - pad.left) / plotW) * (sx1 - sx0);
-          const syc = sy0 + ((pad.top + plotH - pt.y) / plotH) * (sy1 - sy0);
-          curX = [fromSpaceX(sxc - (sxc - sx0) * factor), fromSpaceX(sxc + (sx1 - sxc) * factor)];
-          curY = [fromSpaceY(syc - (syc - sy0) * factor), fromSpaceY(syc + (sy1 - syc) * factor)];
-          scheduleRender();
-        }}, {{ passive: false }});
-
-        function zoomCenter(factor) {{
-          const sx0 = toSpaceX(curX[0]), sx1 = toSpaceX(curX[1]);
-          const sy0 = toSpaceY(curY[0]), sy1 = toSpaceY(curY[1]);
-          const sxc = (sx0 + sx1) / 2;
-          const syc = (sy0 + sy1) / 2;
-          curX = [fromSpaceX(sxc - (sx1 - sx0) * 0.5 * factor), fromSpaceX(sxc + (sx1 - sx0) * 0.5 * factor)];
-          curY = [fromSpaceY(syc - (sy1 - sy0) * 0.5 * factor), fromSpaceY(syc + (sy1 - sy0) * 0.5 * factor)];
-          scheduleRender();
-        }}
-
-        document.getElementById("reset_{dom_id}").addEventListener("click", () => {{
-          curX = [...initX];
-          curY = [...initY];
-          scheduleRender();
-        }});
-        document.getElementById("zin_{dom_id}").addEventListener("click", () => zoomCenter(0.7));
-        document.getElementById("zout_{dom_id}").addEventListener("click", () => zoomCenter(1.4));
-
-        render();
-      }})();
-      </script>
-    </body>
-    </html>
+    " style="
+        background:#1E293B; color:#38BDF8; border:1px solid rgba(56,189,248,0.45);
+        border-radius:8px; padding:7px 14px; font-family:Inter,sans-serif;
+        font-size:13px; font-weight:600; cursor:pointer; width:100%;
+    ">📋 Copy Table</button>
     """
-    components.html(html_code, height=436, scrolling=False)
+    components.html(html_code, height=42)
 
-# Pre-compute active samples once per render pass
-computed_samples_data = []
-try:
-    for idx, row in edited_comp_df.iterrows():
-        s_name = str(row["Sample"])
-        if s_name in selected_samples:
-            density_val = float(row["Density (g/cm³)"])
-            conc_tuple = tuple(float(row[f"{chem} (%)"]) for chem in chem_list)
-            res = calculate_phyx_cached(density_val, tuple(chem_list), conc_tuple, comp_input_mode)
-            computed_samples_data.append((idx, s_name, res))
-except Exception as calc_err:
-    st.error(f"Calculation Engine Error: {calc_err}")
-    st.stop()
+# 10. Execute Simulation & Render Results
+if st.button("🚀 Run Radiation Shielding Calculation", type="primary"):
+    st.session_state.run_active = True
 
-
-def display_graph_with_downloads(param_key, unique_id):
-    cfg = graph_configs[param_key]
-    with st.container(border=True):
-        ec1, ec2 = st.columns(2)
-        with ec1:
-            edited_title = st.text_input(
-                "Graph Title:",
-                value=cfg["title"],
-                key=f"edit_title_{param_key}_{unique_id}"
-            )
-        with ec2:
-            edited_ylabel = st.text_input(
-                "Y-Axis Label:",
-                value=cfg["ylabel"],
-                key=f"edit_ylabel_{param_key}_{unique_id}"
-            )
-
-        all_y = []
-        series_tuple_list = []
-        for idx, s_name, res in computed_samples_data:
-            y_vals = res[param_key]
-            all_y.extend(y_vals)
-            series_tuple_list.append((idx, s_name, tuple(float(v) for v in y_vals)))
-
-        if x_min_val < x_max_val and not (effective_x_scale == "log" and x_min_val <= 0):
-            xlim_tuple = (float(x_min_val), float(x_max_val))
-        else:
-            xlim_tuple = (0.01 if effective_x_scale == "log" else 0.0, 20.0)
-
-        if y_range_mode == "Custom" and y_min_val is not None and y_max_val is not None and y_min_val < y_max_val and not (effective_y_scale == "log" and y_min_val <= 0):
-            ylim_tuple = (float(y_min_val), float(y_max_val))
-        elif len(all_y) > 0:
-            if effective_y_scale == "linear":
-                y_lo = 0.0 if np.min(all_y) >= 0 else float(np.min(all_y) * 1.1)
-                y_hi = float(np.max(all_y) * 1.1)
-            else:
-                y_lo = float(np.min(all_y) * 0.85)
-                y_hi = float(np.max(all_y) * 1.15)
-                if y_lo <= 0:
-                    y_lo = 1e-30
-            ylim_tuple = (y_lo, max(y_hi, y_lo * 1.05))
-        else:
-            ylim_tuple = (0.001 if effective_y_scale == "log" else 0.0, 100.0)
-
-        jpeg_bytes, csv_bytes, txt_bytes, payload_json = build_graph_artifacts_cached(
-            param_key=param_key,
-            active_title=edited_title,
-            active_ylabel=edited_ylabel,
-            xlabel_str=custom_xlabel,
-            x_scale=effective_x_scale,
-            y_scale=effective_y_scale,
-            xlim_tuple=xlim_tuple,
-            ylim_tuple=ylim_tuple,
-            font_family=selected_font_family,
-            graph_font=selected_graph_font,
-            mathtext_set=selected_mathtext_set,
-            css_font=selected_css_font,
-            font_size=int(selected_font_size),
-            series_tuple=tuple(series_tuple_list)
-        )
-
-        render_interactive_zoom_svg(payload_json, selected_css_font, f"{param_key}_{unique_id}")
-
-        b1, b2, b3 = st.columns(3)
-        with b1:
-            st.download_button(
-                label=f"📥 Save {param_key} (JPEG)",
-                data=jpeg_bytes,
-                file_name=f"{param_key}_vs_Energy.jpg",
-                mime="image/jpeg",
-                key=f"dl_jpeg_{param_key}_{unique_id}"
-            )
-        with b2:
-            st.download_button(
-                label=f"📄 Save {param_key} (CSV)",
-                data=csv_bytes,
-                file_name=f"{param_key}_vs_Energy.csv",
-                mime="text/csv",
-                key=f"dl_csv_{param_key}_{unique_id}"
-            )
-        with b3:
-            st.download_button(
-                label=f"📝 Save {param_key} (TXT)",
-                data=txt_bytes,
-                file_name=f"{param_key}_vs_Energy.txt",
-                mime="text/plain",
-                key=f"dl_txt_{param_key}_{unique_id}"
-            )
-
-if len(selected_samples) == 0:
-    st.warning("Please select at least one sample under 'Select Samples to Display on Graph'.")
-else:
+if st.session_state.get("run_active", True):
     loader_slot = st.empty()
-    loader_slot.markdown(f"""
-        <div class="matrix-loader-overlay">
-            <div class="matrix-loader-card">
-                <div class="matrix-atom-spinner">
-                    <div class="matrix-atom-ring r1"></div>
-                    <div class="matrix-atom-ring r2"></div>
-                    <div class="matrix-atom-ring r3"></div>
-                    <div class="matrix-atom-core"></div>
-                </div>
-                <p class="matrix-loader-title">CALCULATING SHIELDING PARAMETERS...</p>
-                <p class="matrix-loader-sub">{dynamic_loader_text}</p>
-            </div>
-        </div>
-    """, unsafe_allow_html=True)
+    loader_slot.info("⏳ Computing NIST XCOM photon cross-sections and shielding parameters...")
+    t_start = time.perf_counter()
 
     try:
-        if graph_option == "All Graphs (12 Graphs)":
-            keys = list(graph_configs.keys())
-            for i in range(0, len(keys), 2):
-                c1, c2 = st.columns(2)
-                with c1:
-                    display_graph_with_downloads(keys[i], i)
-                with c2:
-                    if i + 1 < len(keys):
-                        display_graph_with_downloads(keys[i+1], i+1)
-        else:
-            selected_key = graph_option.split(" ")[0]
-            display_graph_with_downloads(selected_key, "single")
+        computed_samples_data = []
+        energies_tuple = tuple(float(e) for e in ACTIVE_ENERGIES)
 
-        # Full 12-parameter summary export for validation against Phy-X/PSD
+        for idx, row in edited_comp_df.iterrows():
+            s_name = str(row["Sample"]).strip()
+            dens = float(row["Density (g/cm³)"])
+            pcts = tuple(float(row[c]) for c in chem_cols)
+            res = run_cached_shielding(
+                density=dens,
+                formulas_tuple=tuple(chem_list),
+                pcts_tuple=pcts,
+                mode=comp_input_mode,
+                energies_tuple=energies_tuple
+            )
+            computed_samples_data.append((idx, s_name, res))
+
+        elapsed_ms = (time.perf_counter() - t_start) * 1000.0
+        is_dark_theme = plot_theme.startswith("Dark")
+
+        if selected_view == "All Graphs (12 Graphs)":
+            st.success(f"✅ Completed all 12 radiation shielding parameters across {len(ACTIVE_ENERGIES)} photon energies in {elapsed_ms:.0f} ms.")
+            param_names = list(PARAM_META.keys())
+            for row_start in range(0, len(param_names), 2):
+                cols = st.columns(2)
+                for col_offset in range(2):
+                    if row_start + col_offset < len(param_names):
+                        p_name = param_names[row_start + col_offset]
+                        with cols[col_offset]:
+                            with st.container(border=True):
+                                fig = build_parameter_figure(
+                                    param_label=p_name,
+                                    samples_results=computed_samples_data,
+                                    is_dark=is_dark_theme,
+                                    x_scale=x_scale_type,
+                                    y_scale=y_scale_type,
+                                    grid_on=show_grid,
+                                    markers_on=show_markers,
+                                    lw=line_width,
+                                    ms=marker_size,
+                                    figsize=(6.4, 4.2)
+                                )
+                                png_data = fig_to_png_bytes(fig)
+                                plt.close(fig)
+                                st.image(png_data, use_container_width=True)
+                                st.download_button(
+                                    label=f"⬇️ Download {PARAM_META[p_name]['short']} PNG (300 DPI)",
+                                    data=png_data,
+                                    file_name=f"MatriX_Rad_{PARAM_META[p_name]['short']}.png",
+                                    mime="image/png",
+                                    key=f"dl_grid_{PARAM_META[p_name]['key']}"
+                                )
+        else:
+            meta = PARAM_META[selected_view]
+            with st.container(border=True):
+                st.subheader(f"📈 {meta['title']}")
+                fig = build_parameter_figure(
+                    param_label=selected_view,
+                    samples_results=computed_samples_data,
+                    is_dark=is_dark_theme,
+                    x_scale=x_scale_type,
+                    y_scale=y_scale_type,
+                    grid_on=show_grid,
+                    markers_on=show_markers,
+                    lw=line_width,
+                    ms=marker_size,
+                    figsize=(9.5, 5.2)
+                )
+                png_data = fig_to_png_bytes(fig)
+                plt.close(fig)
+                st.image(png_data, use_container_width=True)
+
+                export_df = build_parameter_export_df(meta["key"], computed_samples_data)
+                tsv_str = export_df.to_csv(sep="\t", index=False)
+                csv_bytes = export_df.to_csv(index=False).encode("utf-8")
+
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    st.download_button(
+                        label="🖼️ Download High-Res PNG (300 DPI)",
+                        data=png_data,
+                        file_name=f"MatriX_Rad_{meta['short']}.png",
+                        mime="image/png",
+                        use_container_width=True
+                    )
+                with b2:
+                    st.download_button(
+                        label="📄 Download Data (CSV)",
+                        data=csv_bytes,
+                        file_name=f"MatriX_Rad_{meta['short']}.csv",
+                        mime="text/csv",
+                        use_container_width=True
+                    )
+                with b3:
+                    render_copy_button(tsv_str, f"copy_btn_{meta['key']}")
+
+                st.markdown("#### 📋 Computed Numerical Data Table")
+                st.dataframe(export_df, use_container_width=True, hide_index=True)
+
+        # Full 12-parameter summary export across all active photon energies
         with st.container(border=True):
-            st.subheader("📑 Export Full 12-Parameter Dataset (For Phy-X/PSD Validation)")
+            st.subheader("📑 Export Complete All-Parameters Dataset (CSV)")
             full_rows = []
             for idx, s_name, res in computed_samples_data:
-                for e_idx, e_val in enumerate(PHYX_ENERGIES):
+                for e_idx, e_val in enumerate(res["energies_MeV"]):
                     full_rows.append({
                         "Sample": s_name,
                         "Energy (MeV)": float(e_val),
@@ -1525,7 +810,7 @@ else:
                         "TVL (cm)": float(res["TVL"][e_idx])
                     })
             full_df = pd.DataFrame(full_rows)
-            st.dataframe(full_df.head(10), use_container_width=True, hide_index=True)
+            st.dataframe(full_df.head(15), use_container_width=True, hide_index=True)
             st.download_button(
                 label="📥 Download Complete All-Parameters Dataset (CSV)",
                 data=full_df.to_csv(index=False).encode("utf-8"),
