@@ -1,0 +1,46 @@
+import numpy as np
+import pytest
+from physics_engine import (
+    parse_chemical_formula,
+    convert_composition_to_elemental_weights,
+    calculate_shielding_parameters
+)
+
+def test_formula_parser_valid():
+    assert parse_chemical_formula("TeO2") == {"Te": 1.0, "O": 2.0}
+    assert parse_chemical_formula("Li2O") == {"Li": 2.0, "O": 1.0}
+    assert parse_chemical_formula("Bi2O3") == {"Bi": 2.0, "O": 3.0}
+
+def test_formula_parser_invalid_raises():
+    with pytest.raises(ValueError):
+        parse_chemical_formula("Xx2O3")
+    with pytest.raises(ValueError):
+        parse_chemical_formula("")
+
+def test_mol_to_wt_conversion_sample_s1():
+    # Default S1: 48.51 TeO2, 20.79 B2O3, 29.70 ZnO, 1.00 SrO (mol%)
+    wt_pct, el_w = convert_composition_to_elemental_weights(
+        ["TeO2", "B2O3", "ZnO", "SrO"],
+        [48.51, 20.79, 29.70, 1.00],
+        input_mode="mol%"
+    )
+    assert np.isclose(el_w["Te"], 0.529, atol=0.005)
+    assert np.isclose(sum(wt_pct.values()), 100.0, atol=0.01)
+
+def test_water_mac_against_nist():
+    # Pure water (H2O, density = 1.0 g/cm3) at 0.1 MeV and 1.0 MeV
+    res = calculate_shielding_parameters(
+        density_g_cm3=1.0,
+        formulas=["H2O"],
+        percentages=[100.0],
+        input_mode="wt%",
+        energies_MeV=np.array([0.1, 1.0])
+    )
+    assert np.isclose(res["MAC"][0], 0.1707, rtol=0.01)
+    assert np.isclose(res["MAC"][1], 0.07072, rtol=0.01)
+
+def test_invalid_total_and_density_fail_loudly():
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(5.0, ["TeO2", "ZnO"], [50.0, 40.0], input_mode="mol%")
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(0.0, ["TeO2", "ZnO"], [50.0, 50.0], input_mode="mol%")
