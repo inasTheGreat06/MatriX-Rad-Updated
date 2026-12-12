@@ -515,7 +515,9 @@ if not raw_chem_list:
     st.error("Please enter at least one valid chemical formula in the sidebar.")
     st.stop()
 
-chem_list = raw_chem_list
+chem_list = list(dict.fromkeys(raw_chem_list))
+if len(chem_list) < len(raw_chem_list):
+    st.sidebar.warning("Repeated compounds are listed only once.")
 chem_cols = [f"{chem} (%)" for chem in chem_list]
 
 comp_input_mode = st.sidebar.radio(
@@ -541,7 +543,7 @@ energy_mode = st.sidebar.radio(
         "Custom / Phy-X Isotopes & X-Rays Only"
     ],
     index=0,
-    help="Select standard 26-point NIST XCOM grid, 3 representative energies for validation, or custom/isotope/X-ray lines like Phy-X/PSD."
+    help="Select the standard 26-point grid, 3 representative energies for validation, or custom/isotope/X-ray lines like Phy-X/PSD."
 )
 
 selected_rep_3 = []
@@ -627,6 +629,8 @@ selected_font_size = st.sidebar.slider(
     value=11,
     step=1
 )
+
+st.sidebar.caption("Data: NIST up to 1 MeV, PENELOPE above 1 MeV.")
 
 st.sidebar.markdown("---")
 st.sidebar.header("📐 Axis Settings (X & Y)")
@@ -724,11 +728,21 @@ with st.container(border=True):
         for col in ordered_cols:
             st.session_state.phyx_table_df[col] = edited_comp_df[col]
 
+    # Unique names, so samples do not overwrite each other in graphs and exports
+    seen, names = set(), []
+    for raw_name in edited_comp_df["Sample"].astype(str):
+        name, k = raw_name, 2
+        while name in seen:
+            name, k = f"{raw_name} ({k})", k + 1
+        seen.add(name)
+        names.append(name)
+    edited_comp_df["Sample"] = names
+
     # Strict validation checks (Fail Loudly on invalid totals or densities)
     invalid_rows = []
-    for idx, row in edited_comp_df.iterrows():
+    for pos, (_, row) in enumerate(edited_comp_df.iterrows()):
         s_label = str(row["Sample"])
-        row_sum = float(new_total.iloc[idx])
+        row_sum = float(new_total.iloc[pos])
         row_dens = float(row["Density (g/cm³)"])
         if not np.isclose(row_sum, 100.0, atol=0.5):
             invalid_rows.append(f"{s_label}: total = {row_sum:.2f}% (must be 100.00%)")
@@ -764,7 +778,7 @@ with st.container(border=True):
             )
 
 # ---------------------------------------------------------
-# 3. CACHED NIST XCOM / PHY-X CALCULATION WRAPPER
+# 3. CACHED CALCULATION WRAPPER
 # ---------------------------------------------------------
 @st.cache_data(show_spinner=False)
 def calculate_phyx_cached(density_val, chem_tuple, conc_tuple, input_mode, energies_tuple):
@@ -971,6 +985,7 @@ def build_graph_artifacts_cached(
 
 def render_interactive_zoom_svg(payload_json, css_font, dom_id):
     """Smooth 60fps client-side SVG chart with drag-box zoom, wheel zoom, dynamic dense ticks, and exact hover values."""
+    payload_json = payload_json.replace("<", "\\u003c")  # cannot close the script tag
     html_code = f"""
     <!DOCTYPE html>
     <html>
@@ -1061,6 +1076,7 @@ def render_interactive_zoom_svg(payload_json, css_font, dom_id):
         const initY = [...cfg.ylim];
         let curX = [...initX];
         let curY = [...initY];
+        const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         let rafPending = false;
         function scheduleRender() {{
           if (!rafPending) {{
@@ -1246,9 +1262,9 @@ def render_interactive_zoom_svg(payload_json, css_font, dom_id):
               }}
             }}
           }}
-          out += `<text x="${{pad.left + plotW / 2}}" y="28" text-anchor="middle" font-size="${{fSize + 3}}" font-weight="700" fill="#111827">${{cfg.title}}</text>`;
-          out += `<text x="${{pad.left + plotW / 2}}" y="${{H - 12}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827">${{cfg.xlabel}}</text>`;
-          out += `<text x="20" y="${{pad.top + plotH / 2}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827" transform="rotate(-90, 20, ${{pad.top + plotH / 2}})">${{cfg.ylabel}}</text>`;
+          out += `<text x="${{pad.left + plotW / 2}}" y="28" text-anchor="middle" font-size="${{fSize + 3}}" font-weight="700" fill="#111827">${{esc(cfg.title)}}</text>`;
+          out += `<text x="${{pad.left + plotW / 2}}" y="${{H - 12}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827">${{esc(cfg.xlabel)}}</text>`;
+          out += `<text x="20" y="${{pad.top + plotH / 2}}" text-anchor="middle" font-size="${{fSize + 1}}" font-weight="600" fill="#111827" transform="rotate(-90, 20, ${{pad.top + plotH / 2}})">${{esc(cfg.ylabel)}}</text>`;
           if (cfg.series.length > 0) {{
             const legW = 86;
             const legH = cfg.series.length * 19 + 10;
@@ -1259,7 +1275,7 @@ def render_interactive_zoom_svg(payload_json, css_font, dom_id):
               const itemY = legY + 15 + idx * 19;
               out += `<line x1="${{legX + 8}}" y1="${{itemY - 4}}" x2="${{legX + 26}}" y2="${{itemY - 4}}" stroke="${{s.color}}" stroke-width="1.8"/>`;
               out += drawMarker(s.marker, legX + 17, itemY - 4, s.color);
-              out += `<text x="${{legX + 32}}" y="${{itemY}}" font-size="${{Math.max(10, fSize - 1)}}" fill="#111827">${{s.name}}</text>`;
+              out += `<text x="${{legX + 32}}" y="${{itemY}}" font-size="${{Math.max(10, fSize - 1)}}" fill="#111827">${{esc(s.name)}}</text>`;
             }});
           }}
           if (dragRect) {{
@@ -1317,7 +1333,7 @@ def render_interactive_zoom_svg(payload_json, css_font, dom_id):
               tip.style.display = "block";
               tip.style.left = Math.min(wrap.clientWidth - 190, pt.clientX + 12) + "px";
               tip.style.top = Math.max(10, pt.clientY - 52) + "px";
-              tip.innerHTML = `<b style="color:#38bdf8;">${{bestInfo.name}}</b><br>${{cfg.xlabel}}: <b>${{bestInfo.x}}</b><br>${{cfg.ylabel}}: <b>${{bestInfo.y.toPrecision(6)}}</b>`;
+              tip.innerHTML = `<b style="color:#38bdf8;">${{esc(bestInfo.name)}}</b><br>${{esc(cfg.xlabel)}}: <b>${{bestInfo.x}}</b><br>${{esc(cfg.ylabel)}}: <b>${{bestInfo.y.toPrecision(6)}}</b>`;
             }} else {{
               tip.style.display = "none";
             }}
@@ -1428,7 +1444,11 @@ def display_graph_with_downloads(param_key, unique_id):
         # Auto-adjust X range if custom/isotope energies exceed default sidebar X limits
         e_min_active = float(np.min(ACTIVE_ENERGIES))
         e_max_active = float(np.max(ACTIVE_ENERGIES))
-        if x_min_val < x_max_val and not (effective_x_scale == "log" and x_min_val <= 0):
+        user_x = (x_min_val, x_max_val) != (0.01, 20.0)
+        valid_x = x_min_val < x_max_val and not (effective_x_scale == "log" and x_min_val <= 0)
+        if user_x and valid_x:
+            xlim_tuple = (float(x_min_val), float(x_max_val))
+        elif valid_x:
             x_lo = min(float(x_min_val), e_min_active * 0.85)
             x_hi = max(float(x_max_val), e_max_active * 1.15)
             if effective_x_scale == "log" and x_lo <= 0:
