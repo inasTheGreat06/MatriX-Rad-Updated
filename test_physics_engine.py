@@ -4,18 +4,8 @@ from physics_engine import (
     parse_chemical_formula,
     parse_custom_energies,
     convert_composition_to_elemental_weights,
-    calculate_shielding_parameters
-)
-
-
-def test_formula_parser_valid():
-    assert parse_chemical_formula("TeO2") == {"Te": 1.0, "O": 2.0}import numpy as np
-import pytest
-from physics_engine import (
-    parse_chemical_formula,
-    parse_custom_energies,
-    convert_composition_to_elemental_weights,
-    calculate_shielding_parameters
+    calculate_shielding_parameters,
+    get_element_cross_sections_nist
 )
 
 
@@ -131,3 +121,30 @@ def test_invalid_total_and_density_fail_loudly():
         calculate_shielding_parameters(5.0, ["TeO2", "ZnO"], [50.0, 40.0], input_mode="mol%")
     with pytest.raises(ValueError):
         calculate_shielding_parameters(0.0, ["TeO2", "ZnO"], [50.0, 50.0], input_mode="mol%")
+
+@pytest.mark.parametrize("z, energy, nist", [
+    (8, 0.015, 1.836), (52, 0.1, 1.801), (52, 0.6, 0.08022), (52, 10.0, 0.0386),
+    (82, 0.1, 5.549), (82, 1.0, 0.07102), (82, 10.0, 0.04972), (82, 15.0, 0.05658),
+])
+def test_elements_against_nist(z, energy, nist):
+    total, _ = get_element_cross_sections_nist(z, np.array([energy]))
+    assert np.isclose(total[0], nist, rtol=0.01)
+
+def test_k_edge_stays_sharp():
+    total, _ = get_element_cross_sections_nist(82, np.array([0.0879, 0.0881]))
+    assert total[1] > 3.5 * total[0]
+
+@pytest.mark.parametrize("bad", ["nan", "inf", "0", "-1", "0.0005", "25"])
+def test_bad_energies_rejected(bad):
+    with pytest.raises(ValueError):
+        parse_custom_energies(bad)
+
+def test_bad_composition_and_density_rejected():
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(5.0, ["TeO2", "ZnO"], [150.0, -50.0])
+    with pytest.raises(ValueError):
+        calculate_shielding_parameters(float("nan"), ["H2O"], [100.0])
+
+def test_duplicate_compounds_are_summed():
+    wt, _ = convert_composition_to_elemental_weights(["ZnO", "ZnO"], [50.0, 50.0])
+    assert wt == {"ZnO": 100.0}
