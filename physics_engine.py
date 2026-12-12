@@ -1,14 +1,10 @@
 import re
+from pathlib import Path
+
 import numpy as np
 
-try:
-    import xraylib as xrl
-    HAS_XRAYLIB = True
-except ImportError:
-    HAS_XRAYLIB = False
-
 # Complete Periodic Table (Z = 1 to 92): Atomic Number Z, Standard Atomic Weight A (g/mol),
-# K-edge energy (MeV), and L1-edge energy (MeV) for accurate NIST XCOM cross-section evaluation.
+# K-edge and L1-edge energies (MeV), for reference.
 ELEMENTS_DB = {
     'H':  (1,  1.008,   0.0000136, 0.0),      'He': (2,  4.0026,  0.0000246, 0.0),
     'Li': (3,  6.94,    0.0000547, 0.0),      'Be': (4,  9.0122,  0.0001115, 0.0),
@@ -108,50 +104,13 @@ RADIOACTIVE_ISOTOPES_MEV = {
     "I-131 (0.3645 MeV)": [0.3645]
 }
 
-# Tabulated NIST XCOM Total Mass Attenuation Coefficients (cm2/g) at PHYX_ENERGIES
-# Hubbell & Seltzer (NIST Standard Reference Database 126)
-NIST_XCOM_TOTAL_26 = {
-    1:  [0.3766, 0.3695, 0.3570, 0.3458, 0.3355, 0.3260, 0.3091, 0.2944, 0.2651, 0.2429, 0.2112, 0.1893, 0.1729, 0.1599, 0.1405, 0.1263, 0.1129, 0.1027, 0.08769, 0.06921, 0.05806, 0.05049, 0.04498, 0.03746, 0.03254, 0.02539],
-    3:  [0.3413, 0.2588, 0.1973, 0.1731, 0.1598, 0.1512, 0.1394, 0.1309, 0.1157, 0.1051, 0.09064, 0.08090, 0.07368, 0.06802, 0.05966, 0.05356, 0.04782, 0.04347, 0.03711, 0.02943, 0.02492, 0.02193, 0.01980, 0.01701, 0.01527, 0.01292],
-    4:  [0.4876, 0.3125, 0.2119, 0.1773, 0.1605, 0.1506, 0.1376, 0.1287, 0.1132, 0.1026, 0.08843, 0.07887, 0.07180, 0.06627, 0.05811, 0.05216, 0.04657, 0.04234, 0.03616, 0.02875, 0.02444, 0.02162, 0.01964, 0.01707, 0.01552, 0.01353],
-    5:  [0.7524, 0.4153, 0.2369, 0.1873, 0.1656, 0.1536, 0.1392, 0.1297, 0.1137, 0.1029, 0.08854, 0.07894, 0.07185, 0.06631, 0.05813, 0.05218, 0.04658, 0.04235, 0.03618, 0.02881, 0.02456, 0.02180, 0.01988, 0.01744, 0.01598, 0.01417],
-    6:  [1.186,  0.5775, 0.2784, 0.2030, 0.1743, 0.1597, 0.1433, 0.1328, 0.1158, 0.1046, 0.08982, 0.08001, 0.07280, 0.06716, 0.05886, 0.05283, 0.04716, 0.04288, 0.03666, 0.02927, 0.02506, 0.02235, 0.02048, 0.01815, 0.01679, 0.01518],
-    7:  [1.763,  0.7932, 0.3316, 0.2225, 0.1846, 0.1665, 0.1476, 0.1359, 0.1178, 0.1061, 0.09096, 0.08097, 0.07364, 0.06792, 0.05951, 0.05340, 0.04766, 0.04334, 0.03708, 0.02968, 0.02550, 0.02284, 0.02102, 0.01879, 0.01752, 0.01609],
-    8:  [2.533,  1.078,  0.3999, 0.2469, 0.1973, 0.1748, 0.1526, 0.1394, 0.1199, 0.1077, 0.09212, 0.08193, 0.07448, 0.06868, 0.06016, 0.05398, 0.04818, 0.04381, 0.03751, 0.03011, 0.02596, 0.02334, 0.02158, 0.01944, 0.01826, 0.01698],
-    9:  [3.428,  1.404,  0.4748, 0.2720, 0.2094, 0.1819, 0.1561, 0.1414, 0.1206, 0.1078, 0.09193, 0.08164, 0.07414, 0.06834, 0.05983, 0.05366, 0.04789, 0.04355, 0.03731, 0.03003, 0.02599, 0.02346, 0.02179, 0.01979, 0.01871, 0.01763],
-    11: [6.091,  2.371,  0.6976, 0.3489, 0.2473, 0.2044, 0.1678, 0.1484, 0.1235, 0.1092, 0.09242, 0.08184, 0.07423, 0.06836, 0.05981, 0.05363, 0.04786, 0.04354, 0.03736, 0.03025, 0.02636, 0.02397, 0.02242, 0.02064, 0.01975, 0.01902],
-    12: [7.992,  3.081,  0.8655, 0.4083, 0.2775, 0.2233, 0.1783, 0.1553, 0.1270, 0.1114, 0.09378, 0.08285, 0.07505, 0.06907, 0.06039, 0.05413, 0.04830, 0.04394, 0.03775, 0.03067, 0.02683, 0.02450, 0.02300, 0.02132, 0.02052, 0.01997],
-    13: [9.895,  3.776,  1.028,  0.4648, 0.3058, 0.2407, 0.1877, 0.1614, 0.1299, 0.1131, 0.09471, 0.08344, 0.07546, 0.06939, 0.06062, 0.05432, 0.04846, 0.04409, 0.03792, 0.03091, 0.02714, 0.02488, 0.02344, 0.02187, 0.02116, 0.02078],
-    14: [12.56,  4.778,  1.270,  0.5515, 0.3502, 0.2686, 0.2033, 0.1718, 0.1354, 0.1168, 0.09706, 0.08523, 0.07693, 0.07067, 0.06168, 0.05524, 0.04927, 0.04483, 0.03861, 0.03159, 0.02784, 0.02563, 0.02424, 0.02277, 0.02216, 0.02197],
-    15: [15.17,  5.748,  1.503,  0.6344, 0.3921, 0.2945, 0.2175, 0.1810, 0.1401, 0.1198, 0.09878, 0.08643, 0.07786, 0.07144, 0.06229, 0.05575, 0.04972, 0.04524, 0.03901, 0.03203, 0.02834, 0.02619, 0.02486, 0.02350, 0.02299, 0.02298],
-    16: [18.58,  7.028,  1.816,  0.7469, 0.4494, 0.3304, 0.2377, 0.1945, 0.1474, 0.1248, 0.1020,  0.08889, 0.07988, 0.07319, 0.06374, 0.05701, 0.05082, 0.04624, 0.03993, 0.03291, 0.02924, 0.02713, 0.02585, 0.02459, 0.02418, 0.02438],
-    17: [21.39,  8.081,  2.072,  0.8384, 0.4957, 0.3587, 0.2528, 0.2039, 0.1516, 0.1270, 0.1028,  0.08914, 0.07988, 0.07308, 0.06356, 0.05681, 0.05062, 0.04606, 0.03983, 0.03295, 0.02939, 0.02738, 0.02618, 0.02506, 0.02477, 0.02516],
-    19: [30.12,  11.46,  2.931,  1.158,  0.6632, 0.4648, 0.3127, 0.2442, 0.1743, 0.1424, 0.1127,  0.09680, 0.08627, 0.07867, 0.06817, 0.06082, 0.05414, 0.04923, 0.04261, 0.03542, 0.03177, 0.02975, 0.02858, 0.02759, 0.02744, 0.02819],
-    20: [35.42,  13.51,  3.450,  1.351,  0.7634, 0.5278, 0.3478, 0.2673, 0.1869, 0.1508, 0.1180,  0.1008,  0.08951, 0.08146, 0.07043, 0.06276, 0.05583, 0.05076, 0.04398, 0.03667, 0.03299, 0.03098, 0.02985, 0.02897, 0.02893, 0.02991],
-    22: [43.51,  16.65,  4.252,  1.651,  0.9195, 0.6266, 0.4024, 0.3029, 0.2054, 0.1627, 0.1246,  0.1052,  0.09280, 0.08415, 0.07250, 0.06448, 0.05730, 0.05209, 0.04523, 0.03794, 0.03435, 0.03245, 0.03144, 0.03079, 0.03096, 0.03235],
-    26: [68.90,  26.66,  6.879,  2.658,  1.454,  0.9686, 0.5955, 0.4316, 0.2752, 0.2083, 0.1518,  0.1251,  0.1088,  0.09792, 0.08373, 0.07419, 0.06581, 0.05981, 0.05212, 0.04422, 0.04053, 0.03874, 0.03794, 0.03775, 0.03846, 0.04097],
-    29: [89.49,  35.02,  9.146,  3.545,  1.929,  1.273,  0.7667, 0.5446, 0.3352, 0.2469, 0.1737,  0.1404,  0.1207,  0.1080,  0.09177, 0.08106, 0.07181, 0.06526, 0.05704, 0.04877, 0.04501, 0.04330, 0.04264, 0.04280, 0.04386, 0.04716],
-    30: [98.60,  38.74,  10.17,  3.951,  2.148,  1.413,  0.8442, 0.5944, 0.3601, 0.2625, 0.1823,  0.1463,  0.1252,  0.1117,  0.09467, 0.08351, 0.07394, 0.06722, 0.05882, 0.05044, 0.04669, 0.04504, 0.04448, 0.04481, 0.04606, 0.04973],
-    35: [21.39,  55.87,  14.99,  5.901,  3.214,  2.104,  1.241,  0.8588, 0.4982, 0.3497, 0.2286,  0.1773,  0.1486,  0.1308,  0.1092,  0.09555, 0.08427, 0.07655, 0.06724, 0.05832, 0.05456, 0.05313, 0.05291, 0.05396, 0.05593, 0.06118],
-    38: [20.79,  69.62,  19.16,  7.630,  4.181,  2.742,  1.613,  1.106,  0.6251, 0.4279, 0.2706,  0.2054,  0.1695,  0.1476,  0.1217,  0.1059,  0.09316, 0.08463, 0.07447, 0.06493, 0.06101, 0.05964, 0.05957, 0.06102, 0.06346, 0.06976],
-    42: [27.99,  12.66,  25.86,  10.45,  5.774,  3.800,  2.238,  1.527,  0.8442, 0.5641, 0.3413,  0.2512,  0.2028,  0.1741,  0.1411,  0.1216,  0.1064,  0.09644, 0.08488, 0.07446, 0.07043, 0.06923, 0.06948, 0.07169, 0.07493, 0.08301],
-    47: [38.01,  17.34,  36.04,  14.80,  8.257,  5.465,  3.235,  2.205,  1.201,  0.7848, 0.4535,  0.3216,  0.2528,  0.2130,  0.1687,  0.1434,  0.1246,  0.1126,  0.09913, 0.08757, 0.08344, 0.08253, 0.08328, 0.08657, 0.09093, 0.1015],
-    50: [44.71,  20.51,  42.84,  17.75,  9.954,  6.609,  3.927,  2.679,  1.451,  0.9375, 0.5300,  0.3688,  0.2856,  0.2382,  0.1862,  0.1570,  0.1358,  0.1225,  0.1079,  0.09567, 0.09152, 0.09083, 0.09190, 0.09585, 0.1009,  0.1130],
-    52: [49.40,  18.88,  5.311,  18.23,  10.22,  6.742,  3.958,  2.681,  1.439,  0.9163, 0.5112,  0.3526,  0.2713,  0.2255,  0.1753,  0.1475,  0.1277,  0.1153,  0.1016,  0.09026, 0.08633, 0.08568, 0.08669, 0.09039, 0.09509, 0.1064],
-    53: [52.97,  24.49,  7.967,  21.55,  12.16,  8.105,  4.835,  3.304,  1.783,  1.139,  0.6290,  0.4293,  0.3274,  0.2704,  0.2084,  0.1743,  0.1501,  0.1352,  0.1190,  0.1059,  0.1017,  0.1012,  0.1026,  0.1074,  0.1132,  0.1271],
-    55: [59.10,  27.49,  8.999,  24.28,  13.76,  9.193,  5.497,  3.758,  2.023,  1.284,  0.7000,  0.4718,  0.3563,  0.2923,  0.2233,  0.1859,  0.1597,  0.1437,  0.1266,  0.1130,  0.1088,  0.1085,  0.1102,  0.1155,  0.1220,  0.1372],
-    56: [62.26,  23.97,  6.787,  22.58,  12.74,  8.423,  4.953,  3.356,  1.789,  1.124,  0.6087,  0.4101,  0.3100,  0.2547,  0.1951,  0.1627,  0.1401,  0.1263,  0.1112,  0.09907, 0.09512, 0.09471, 0.09611, 0.1006,  0.1061,  0.1192],
-    57: [66.65,  31.22,  10.30,  27.67,  15.77,  10.57,  6.342,  4.342,  2.333,  1.471,  0.7913,  0.5269,  0.3941,  0.3210,  0.2430,  0.2011,  0.1722,  0.1548,  0.1364,  0.1221,  0.1179,  0.1178,  0.1198,  0.1259,  0.1331,  0.1500],
-    60: [76.81,  36.26,  12.06,  5.479,  18.50,  12.46,  7.508,  5.149,  2.765,  1.730,  0.9163,  0.6012,  0.4445,  0.3590,  0.2689,  0.2211,  0.1886,  0.1693,  0.1493,  0.1342,  0.1300,  0.1303,  0.1328,  0.1399,  0.1482,  0.1674],
-    64: [88.91,  34.67,  9.946,  4.101,  2.333,  11.98,  7.099,  4.828,  2.559,  1.584,  0.8240,  0.5356,  0.3935,  0.3168,  0.2364,  0.1942,  0.1656,  0.1487,  0.1308,  0.1170,  0.1130,  0.1132,  0.1154,  0.1216,  0.1288,  0.1456],
-    68: [108.1,  51.99,  17.63,  8.081,  4.455,  18.69,  11.41,  7.882,  4.238,  2.616,  1.341,   0.8482,  0.6087,  0.4812,  0.3502,  0.2827,  0.2383,  0.2128,  0.1875,  0.1699,  0.1658,  0.1672,  0.1712,  0.1815,  0.1930,  0.2193],
-    74: [138.9,  65.73,  22.73,  10.52,  5.829,  3.597,  7.810,  4.438,  1.581,  0.7844, 0.3238,  0.1925,  0.1379,  0.1093,  0.07994, 0.06548, 0.05586, 0.05018, 0.04433, 0.04038, 0.03966, 0.04022, 0.04138, 0.04422, 0.04730, 0.05421],
-    79: [165.4,  78.83,  27.64,  12.90,  7.185,  4.445,  2.094,  5.158,  1.863,  0.9234, 0.3765,  0.2202,  0.1553,  0.1217,  0.08771, 0.07102, 0.05996, 0.05356, 0.04716, 0.04300, 0.04237, 0.04314, 0.04453, 0.04782, 0.05130, 0.05900],
-    82: [129.0,  86.10,  30.30,  14.40,  7.960,  4.960,  2.320,  5.550,  2.010,  0.9990, 0.4030,  0.2320,  0.1610,  0.1250,  0.08870, 0.07080, 0.05670, 0.04750, 0.03700, 0.02780, 0.02420, 0.02270, 0.02210, 0.02220, 0.02300, 0.02570],
-    83: [134.0,  89.80,  31.60,  15.00,  8.310,  5.180,  2.420,  5.740,  2.080,  1.040,  0.4170,  0.2400,  0.1670,  0.1290,  0.09170, 0.07310, 0.05840, 0.04890, 0.03800, 0.02840, 0.02470, 0.02310, 0.02250, 0.02260, 0.02340, 0.02610],
-    90: [126.9,  115.6,  41.61,  19.99,  11.27,  7.041,  3.347,  1.869,  2.739,  1.372,  0.5515,  0.3125,  0.2127,  0.1618,  0.1116,  0.08757, 0.07217, 0.06378, 0.05582, 0.05136, 0.05118, 0.05268, 0.05485, 0.05968, 0.06459, 0.07512],
-    92: [135.4,  123.5,  44.63,  21.49,  12.14,  7.596,  3.619,  2.023,  2.956,  1.484,  0.5962,  0.3366,  0.2281,  0.1729,  0.1186,  0.09265, 0.07603, 0.06705, 0.05859, 0.05397, 0.05387, 0.05553, 0.05789, 0.06311, 0.06837, 0.07965]
-}
+# Reference data (see README): total mass attenuation coefficients from NIST SRD 126 up to
+# 1 MeV and PENELOPE above 1 MeV, both as packaged in SpekPy (MIT licence); incoherent
+# coefficients are Klein-Nishina x S(q, Z) with S from xraylib, precomputed.
+with np.load(Path(__file__).with_name("xcom_data.npz")) as _npz:
+    _DATA = {k: _npz[k] for k in _npz.files}
+
+E_MIN_MEV, E_MAX_MEV = 0.001, 20.0
 
 _TOKEN_RE = re.compile(r'([A-Z][a-z]?)([0-9]*\.?[0-9]*)')
 _SUB_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -195,6 +154,13 @@ def is_valid_chemical_formula(token: str) -> bool:
         return False
 
 
+def _check_energies(energies_MeV):
+    e = np.asarray(energies_MeV, dtype=float)
+    if not np.all(np.isfinite(e) & (e >= E_MIN_MEV) & (e <= E_MAX_MEV)):
+        raise ValueError(
+            f"Photon energies must be between {E_MIN_MEV} and {E_MAX_MEV} MeV (got {energies_MeV})."
+        )
+
 def parse_custom_energies(raw_text: str) -> list:
     """Parse comma, semicolon, or whitespace separated photon energies in MeV (> 0)."""
     if not raw_text or not raw_text.strip():
@@ -208,8 +174,7 @@ def parse_custom_energies(raw_text: str) -> list:
             raise ValueError(
                 f"Invalid custom photon energy '{tok}'. Enter numeric values in MeV (e.g., 0.100, 0.662, 1.250)."
             )
-        if val <= 0:
-            raise ValueError(f"Photon energy must be > 0 MeV (got {val}).")
+        _check_energies(val)
         parsed.append(val)
     return parsed
 
@@ -236,7 +201,10 @@ def convert_composition_to_elemental_weights(
     if len(formulas) != len(percentages):
         raise ValueError("Number of formulas and percentages must match.")
 
-    total_pct = float(np.sum(percentages))
+    pcts = np.asarray(percentages, dtype=float)
+    if not np.all(np.isfinite(pcts) & (pcts >= 0)):
+        raise ValueError("Percentages must be finite and not negative.")
+    total_pct = float(np.sum(pcts))
     if not np.isclose(total_pct, 100.0, atol=0.5):
         raise ValueError(
             f"Composition total is {total_pct:.2f}%. Total must equal 100.00% (±0.5%)."
@@ -261,9 +229,10 @@ def convert_composition_to_elemental_weights(
     else:
         raise ValueError(f"Unsupported input mode '{input_mode}'. Use 'mol%' or 'wt%'.")
 
-    compound_wt_pct = {
-        f: round(wf * 100.0, 4) for f, wf in zip(formulas, compound_wt_fracs)
-    }
+    compound_wt_pct = {}
+    for f, wf in zip(formulas, compound_wt_fracs):
+        compound_wt_pct[f] = compound_wt_pct.get(f, 0.0) + wf * 100.0
+    compound_wt_pct = {f: round(v, 4) for f, v in compound_wt_pct.items()}
 
     elemental_w = {}
     for formula, c_wf in zip(formulas, compound_wt_fracs):
@@ -275,69 +244,16 @@ def convert_composition_to_elemental_weights(
     return compound_wt_pct, elemental_w
 
 
-def _klein_nishina_compton_mac(Z: int, A: float, energies_MeV: np.ndarray) -> np.ndarray:
-    """Incoherent (Compton) mass attenuation coefficient using Klein-Nishina + Waller-Hartree S(q, Z)."""
-    r_e = 2.8179403262e-13
-    m_e_MeV = 0.51099895
-    alpha = energies_MeV / m_e_MeV
-    term1 = ((1.0 + alpha) / (alpha ** 2)) * (
-        (2.0 * (1.0 + alpha) / (1.0 + 2.0 * alpha)) - (np.log(1.0 + 2.0 * alpha) / alpha)
-    )
-    term2 = np.log(1.0 + 2.0 * alpha) / (2.0 * alpha)
-    term3 = (1.0 + 3.0 * alpha) / ((1.0 + 2.0 * alpha) ** 2)
-    sigma_kn = 2.0 * np.pi * (r_e ** 2) * (term1 + term2 - term3)
-    s_incoherent = energies_MeV / (energies_MeV + 0.0028 * (Z ** 0.65))
-    return N_A * (Z / A) * sigma_kn * s_incoherent
-
-
 def get_element_cross_sections_nist(Z: int, energies_MeV: np.ndarray):
     """
-    Retrieve total mass attenuation coefficient (MAC_total, cm2/g) and
-    incoherent/Compton MAC (MAC_compton, cm2/g) for element Z (1..92).
-    Uses xraylib if available, otherwise interpolates from tabulated NIST XCOM data.
+    Return (total MAC, incoherent MAC) in cm2/g for element Z (1..92), by log-log
+    interpolation. Absorption edges are separate table points, so they stay sharp.
     """
-    if HAS_XRAYLIB:
-        mac_total = np.zeros_like(energies_MeV, dtype=float)
-        mac_compton = np.zeros_like(energies_MeV, dtype=float)
-        for idx, e_mev in enumerate(energies_MeV):
-            e_kev = float(e_mev) * 1000.0
-            mac_total[idx] = xrl.CS_Total(Z, e_kev)
-            mac_compton[idx] = xrl.CS_Compt(Z, e_kev)
-        return mac_total, mac_compton
-
-    elem_sym = Z_TO_ELEM[Z]
-    _, A, _, _ = ELEMENTS_DB[elem_sym]
-
-    if Z in NIST_XCOM_TOTAL_26:
-        ref_vals = np.array(NIST_XCOM_TOTAL_26[Z], dtype=float)
-        mac_total = np.exp(
-            np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(ref_vals))
-        )
-    else:
-        known_zs = sorted(NIST_XCOM_TOTAL_26.keys())
-        if Z < known_zs[0]:
-            z_lo = z_hi = known_zs[0]
-        elif Z > known_zs[-1]:
-            z_lo = z_hi = known_zs[-1]
-        else:
-            z_lo = max(k for k in known_zs if k <= Z)
-            z_hi = min(k for k in known_zs if k >= Z)
-
-        mac_lo = np.exp(
-            np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(NIST_XCOM_TOTAL_26[z_lo]))
-        )
-        if z_lo == z_hi:
-            mac_total = mac_lo
-        else:
-            mac_hi = np.exp(
-                np.interp(np.log(energies_MeV), np.log(PHYX_ENERGIES), np.log(NIST_XCOM_TOTAL_26[z_hi]))
-            )
-            w_z = (np.log(Z) - np.log(z_lo)) / (np.log(z_hi) - np.log(z_lo))
-            mac_total = np.exp((1.0 - w_z) * np.log(mac_lo) + w_z * np.log(mac_hi))
-
-    mac_compton = np.minimum(_klein_nishina_compton_mac(Z, A, energies_MeV), mac_total * 0.9995)
-    return mac_total, mac_compton
-
+    _check_energies(energies_MeV)
+    log_e = np.log(np.asarray(energies_MeV, dtype=float))
+    total = np.exp(np.interp(log_e, np.log(_DATA[f"E{Z}"]), np.log(_DATA[f"mu{Z}"])))
+    incoherent = np.exp(np.interp(log_e, np.log(_DATA["E_inc"]), np.log(_DATA[f"inc{Z}"])))
+    return total, np.minimum(incoherent, total)
 
 def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarray:
     """
@@ -373,10 +289,9 @@ def compute_zeq_phyx(r_sample: np.ndarray, energies_MeV: np.ndarray) -> np.ndarr
                     zeq[e_i] = float(z1)
                 else:
                     z2 = z1 + 1
-                    num = np.log10(z1) * (np.log10(r2) - np.log10(r_val)) + \
-                          np.log10(z2) * (np.log10(r_val) - np.log10(r1))
-                    den = np.log10(r2) - np.log10(r1)
-                    zeq[e_i] = 10.0 ** (num / den)
+                    num = z1 * (np.log10(r2) - np.log10(r_val)) + \
+                          z2 * (np.log10(r_val) - np.log10(r1))
+                    zeq[e_i] = num / (np.log10(r2) - np.log10(r1))
                 found = True
                 break
 
@@ -398,7 +313,7 @@ def calculate_shielding_parameters(
     Compute all 12 radiation shielding parameters matching Phy-X/PSD definitions:
       MAC, LAC, ECS, ACS, Zeff, Zeq, Ceff (S/m), Neff, R (Compton/Total), MFP, HVL, TVL
     """
-    if density_g_cm3 is None or float(density_g_cm3) <= 0:
+    if density_g_cm3 is None or not (0 < float(density_g_cm3) < np.inf):
         raise ValueError(f"Sample density must be > 0 g/cm³ (got {density_g_cm3}).")
 
     energies_arr = np.sort(np.unique(np.asarray(energies_MeV, dtype=float)))
